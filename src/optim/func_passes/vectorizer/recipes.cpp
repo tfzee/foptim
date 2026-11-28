@@ -313,8 +313,8 @@ bool binary_legal(const PlanNode &n, LaneSpace space, u32 /*vf*/,
   // match_loop
   const bool shift =
       sub == BinSub::Shl || sub == BinSub::Shr || sub == BinSub::AShr;
-  if (n.type->is_int() && n.type->get_bitwidth() < 32 &&
-      shift && space != LaneSpace::LoopIter) {
+  if (n.type->is_int() && n.type->get_bitwidth() < 32 && shift &&
+      space != LaneSpace::LoopIter) {
     return false;
   }
   // no 64 bit vector multiply before avx512dq, a bundle pays for the emulation
@@ -731,7 +731,7 @@ bool widen_match_loop(LoopCtx &c, fir::Instr i, PlanNode &n, bool sign) {
   loop_children(c, n, std::array{i->args[0]});
   return true;
 }
-// a mask widened to 32 or 64 bit lanes of the same width is 0 or 1
+// a mask widened to lanes of the same width is 0 or 1
 bool zext_match_loop(LoopCtx &c, fir::Instr i, PlanNode &n) {
   const auto ty = i->result_type();
   if (!is_i1(i->args[0].get_type())) {
@@ -756,7 +756,8 @@ bool zext_match_loop(LoopCtx &c, fir::Instr i, PlanNode &n) {
     return true;
   }
   if (mbits != ty->get_bitwidth() ||
-      (ty->get_bitwidth() != 32 && ty->get_bitwidth() != 64)) {
+      (ty->get_bitwidth() != 8 && ty->get_bitwidth() != 16 &&
+       ty->get_bitwidth() != 32 && ty->get_bitwidth() != 64)) {
     return false;
   }
   n.kind = NodeKind::Zext;

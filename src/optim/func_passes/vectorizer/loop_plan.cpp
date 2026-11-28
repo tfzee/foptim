@@ -1484,4 +1484,217 @@ bool route_exit_uses(fir::Context &ctx, CFG &cfg, LoopInfo &loop) {
   return changed;
 }
 
+bool widen_bool_reductions(fir::Context &ctx, fir::Function &func, CFG &cfg,
+                           LoopInfo &loop) {
+  if (loop.body_nodes.size() != 1 || loop.tails.size() != 1 ||
+      loop.head != loop.tails[0]) {
+    return false;
+  }
+  auto hdr = cfg.bbrs[loop.head].bb;
+  auto term = hdr->get_terminator();
+  if (!term->is(fir::InstrType::CondBranchInstr) || term->bbs.size() != 2 ||
+      term->bbs[0].bb == term->bbs[1].bb) {
+    return false;
+  }
+  const u16 back_edge = term->bbs[0].bb == hdr ? 0 : 1;
+  const u16 exit_edge = 1 - back_edge;
+  if (term->bbs[back_edge].bb != hdr) {
+    return false;
+  }
+  using BS = fir::BinaryInstrSubType;
+  const auto i8 = ctx->get_int_type(8);
+  auto is_const_bool = [](fir::ValueR v, bool val) {
+    return v.is_constant() && v.as_constant()->is_int() &&
+           (v.as_constant()->as_int_sat() != 0) == val;
+  };
+  auto is_cmp_here = [&](fir::ValueR v) {
+    return v.is_instr() && v.as_instr()->is(fir::InstrType::ICmp) &&
+           v.as_instr()->get_parent() == hdr;
+  };
+  // value known to be 0 or 1
+  auto is_bool8 = [&](fir::ValueR v) {
+    if (v.is_constant()) {
+      return v.is_constant_int(0) || v.is_constant_int(1);
+    }
+    if (!v.is_instr()) {
+      return false;
+    }
+    auto i = v.as_instr();
+    if (i->is(fir::InstrType::ZExt)) {
+      return i->args[0].get_type()->get_bitwidth() == 1;
+    }
+    return i->is(fir::InstrType::BinaryInstr) &&
+           static_cast<BS>(i->subtype) == BS::And &&
+           (i->args[0].is_constant_int(1) || i->args[1].is_constant_int(1));
+  };
+  // one step of the accumulator chain: the compare, the operation and the
+  // previous value
+  struct Link {
+    fir::Instr instr;
+    fir::ValueR cmp;
+    BS sub;
+    fir::ValueR prev;
+  };
+  auto match_link = [&](fir::ValueR v, std::optional<Link> &out) {
+    out.reset();
+    if (!v.is_instr() || v.as_instr()->get_parent() != hdr) {
+      return;
+    }
+    auto i = v.as_instr();
+    if (i->is(fir::InstrType::BinaryInstr) && i->args.size() == 2) {
+      const auto sub = static_cast<BS>(i->subtype);
+      if (sub != BS::Or && sub != BS::And) {
+        return;
+      }
+      if (is_cmp_here(i->args[1]) && !is_cmp_here(i->args[0])) {
+        out = Link{i, i->args[1], sub, i->args[0]};
+      } else if (is_cmp_here(i->args[0]) && !is_cmp_here(i->args[1])) {
+        out = Link{i, i->args[0], sub, i->args[1]};
+      }
+    } else if (i->is(fir::InstrType::SelectInstr) && is_cmp_here(i->args[0])) {
+      if (is_const_bool(i->args[1], true) && !i->args[2].is_constant()) {
+        out = Link{i, i->args[0], BS::Or, i->args[2]};
+      } else if (is_const_bool(i->args[2], false) &&
+                 !i->args[1].is_constant()) {
+        out = Link{i, i->args[0], BS::And, i->args[1]};
+      }
+    }
+  };
+  bool changed = false;
+  for (u32 k = 0; k < hdr->args.size(); k++) {
+    const fir::ValueR acc{hdr->args[k]};
+    const auto ty = acc.get_type();
+    const bool narrow = ty->is_int() && ty->get_bitwidth() == 1;
+    const bool byte = ty->is_int() && ty->get_bitwidth() == 8;
+    if ((!narrow && !byte) || acc.get_n_uses() != 1) {
+      continue;
+    }
+    // the chain from the back edge value down to the accumulator
+    TVec<Link> chain;
+    fir::ValueR cur = term->bbs[back_edge].args[k];
+    bool ok = true;
+    while (ok && cur != acc) {
+      std::optional<Link> l;
+      match_link(cur, l);
+      ok = l && chain.size() < 8 &&
+           (chain.empty() ||
+            (l->sub == chain[0].sub && l->instr.result().get_n_uses() == 1));
+      if (ok) {
+        chain.push_back(*l);
+        cur = l->prev;
+      }
+    }
+    if (!ok || chain.empty()) {
+      continue;
+    }
+    // chain[0] is the last link, the one the back edge takes
+    const auto upd = chain[0].instr;
+    const BS sub = chain[0].sub;
+    // the update only leaves through the latch, a byte accumulator may also
+    // be truncated to a bool for the exit
+    bool uses_ok = true;
+    TVec<fir::Instr> truncs;
+    for (const auto &u : *upd.result().get_uses()) {
+      if (u.user == term && u.type == fir::UseType::BBArg) {
+        uses_ok &= u.argId != back_edge || u.bbArgId == k;
+      } else if (byte && u.type == fir::UseType::NormalArg &&
+                 u.user->is(fir::InstrType::ITrunc) &&
+                 u.user->get_parent() == hdr &&
+                 u.user.result_type()->get_bitwidth() == 1 &&
+                 u.user.result().get_n_uses() == 1 &&
+                 (*u.user.result().get_uses())[0].user == term &&
+                 (*u.user.result().get_uses())[0].argId == exit_edge) {
+        truncs.push_back(u.user);
+      } else {
+        uses_ok = false;
+      }
+    }
+    if (!uses_ok) {
+      continue;
+    }
+    if (byte) {
+      // the byte has to be a bool for or / and of masks to be the same
+      for (const auto p : cfg.bbrs[loop.head].pred) {
+        if (cfg.bbrs[p].bb == hdr) {
+          continue;
+        }
+        auto pterm = cfg.bbrs[p].bb->get_terminator();
+        for (const auto &e : pterm->bbs) {
+          uses_ok &= e.bb != hdr || is_bool8(e.args[k]);
+        }
+      }
+      if (!uses_ok) {
+        continue;
+      }
+    }
+    if (narrow) {
+      for (const auto p : cfg.bbrs[loop.head].pred) {
+        if (cfg.bbrs[p].bb == hdr) {
+          continue;
+        }
+        auto pterm = cfg.bbrs[p].bb->get_terminator();
+        for (u16 e = 0; e < pterm->bbs.size(); e++) {
+          if (pterm->bbs[e].bb != hdr) {
+            continue;
+          }
+          fir::Builder pb(pterm);
+          pterm.replace_bb_arg(e, k, pb.build_zext(pterm->bbs[e].args[k], i8));
+        }
+      }
+      hdr->args[k]->_type = i8;
+    }
+    // the chain again, from the accumulator to the last link
+    fir::Builder b(upd);
+    fir::ValueR wide = acc;
+    for (size_t i = chain.size(); i-- > 0;) {
+      wide = b.build_binary_op(wide, b.build_zext(chain[i].cmp, i8), sub);
+    }
+    // the exit edge goes through a new block when the exit does not take the
+    // wide value as it is
+    const auto old_args = term->bbs[exit_edge].args;
+    bool through_block = !truncs.empty();
+    for (const auto &a : old_args) {
+      through_block |= narrow && a == fir::ValueR{upd.result()};
+    }
+    term.replace_bb_arg(back_edge, k, wide);
+    if (through_block) {
+      auto exit_bb = term->bbs[exit_edge].bb;
+      auto mid = ctx->storage.insert_bb(fir::BasicBlockData{&func});
+      auto marg = fir::ValueR{mid.add_arg(ctx->storage.insert_bb_arg(mid, i8))};
+      fir::Builder mb{mid};
+      auto br_args = old_args;
+      for (auto &a : br_args) {
+        for (const auto &t : truncs) {
+          if (a == t.result()) {
+            a = mb.build_itrunc(marg, ctx->get_int_type(1));
+          }
+        }
+        if (a == upd.result()) {
+          a = narrow ? mb.build_int_cmp(
+                           marg, fir::ValueR{ctx->get_constant_value(0, i8)},
+                           fir::ICmpInstrSubType::NE)
+                     : marg;
+        }
+      }
+      auto br = mb.build_branch(exit_bb);
+      for (const auto &a : br_args) {
+        br.add_bb_arg(0, a);
+      }
+      term.replace_bb(exit_edge, mid, false);
+      term.add_bb_arg(exit_edge, wide);
+      func.basic_blocks.push_back(mid);
+    } else {
+      upd.result().replace_all_uses(wide);
+    }
+    for (auto t : truncs) {
+      t.destroy();
+    }
+    for (auto &l : chain) {
+      l.instr.destroy();
+    }
+    changed = true;
+  }
+  return changed;
+}
+
 }  // namespace foptim::optim::vec

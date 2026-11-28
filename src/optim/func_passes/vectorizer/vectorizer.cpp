@@ -109,10 +109,23 @@ i64 Vectorizer::slp_benefit(fir::Context &ctx, AliasAnalyis &aa,
 bool Vectorizer::vectorize_loops(fir::Context &ctx, fir::Function &func,
                                  AliasAnalyis &aa, Claimed &claimed) {
   ZoneScopedN("LoopVectorize");
+  bool changed = false;
+  {
+    CFG &cfg0 = AnalysisManager::cfg(func);
+    Dominators &dom0 = AnalysisManager::dom(func);
+    LoopInfoAnalysis linfo0{dom0};
+    bool widened = false;
+    for (auto &loop : linfo0.info) {
+      widened |= widen_bool_reductions(ctx, func, cfg0, loop);
+    }
+    if (widened) {
+      AnalysisManager::invalidate(func, PreservedAnalysis::none());
+      changed = true;
+    }
+  }
   CFG &cfg = AnalysisManager::cfg(func);
   Dominators &dom = AnalysisManager::dom(func);
   LoopInfoAnalysis linfo{dom};
-  bool changed = false;
 
   // The vector loop (vector types) and the remainder (two entries) are never
   // candidates again. Plans of different loops are independent, so all are

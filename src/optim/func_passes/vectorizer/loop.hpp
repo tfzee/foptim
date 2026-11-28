@@ -24,6 +24,8 @@ bool assign_part_lanes(const Plan &plan, u32 vf, const Features &features,
 // loop skeleton only has to route the next values. Returns true if the IR
 // changed.
 bool route_exit_uses(fir::Context &ctx, CFG &cfg, LoopInfo &loop);
+bool widen_bool_reductions(fir::Context &ctx, fir::Function &func, CFG &cfg,
+                           LoopInfo &loop);
 
 // the blocks the skeleton adds
 struct LoopBlocks {
