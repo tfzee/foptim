@@ -1433,7 +1433,7 @@ void cjmp_rules(RuleSet &rules) {
       auto v1 = valueToArg(and_instr->args[0], res.result, data.alloc);
       auto v2 = valueToArg(and_instr->args[1], res.result, data.alloc);
       ASSERT(bb_with_args.args.size() == target_bb->args.size());
-      generate_bb_args(bb_with_args, res, data);
+      generate_bb_args(bb_with_args, res, data, {{&v1, &v2}});
       res.result.push_back(MInstr::cJmp_and(v1, v2, data.bbs[bb_with_args.bb]));
     }
     {
@@ -1475,7 +1475,7 @@ void cjmp_rules(RuleSet &rules) {
       auto v1 = valueToArg(or_a, res.result, data.alloc);
       auto v2 = valueToArg(or_b, res.result, data.alloc);
       ASSERT(bb_with_args.args.size() == target_bb->args.size());
-      generate_bb_args(bb_with_args, res, data);
+      generate_bb_args(bb_with_args, res, data, {{&v1, &v2}});
       res.result.push_back(MInstr::cJmp_or(v1, v2, data.bbs[bb_with_args.bb]));
     }
     {
@@ -1534,7 +1534,7 @@ void cjmp_rules(RuleSet &rules) {
 
     ASSERT(bb_with_args.args.size() == target_bb->args.size());
     // ASSERT(bb_with_args.args.size() == 0);
-    generate_bb_args(bb_with_args, res, data);
+    generate_bb_args(bb_with_args, res, data, {{&v1, &v2}});
 
     if (sub_type == fir::ICmpInstrSubType::SLT) {
       res.result.push_back(MInstr::cJmp_slt(v1, v2, data.bbs[bb_with_args.bb]));
@@ -1590,7 +1590,7 @@ void cjmp_rules(RuleSet &rules) {
                                data.alloc, cmp_instr);
 
     ASSERT(bb_with_args.args.size() == target_bb->args.size());
-    generate_bb_args(bb_with_args, res, data);
+    generate_bb_args(bb_with_args, res, data, {{&v1, &v2}});
 
     // TODO: we can ofcourse support this
     if (sub_type == fir::FCmpInstrSubType::IsNaN) {
@@ -4034,7 +4034,8 @@ void base_rules(RuleSet &rules) {
       auto &bb_with_args = branch_instr->bbs[0];
       auto target_bb = branch_instr->bbs[0].bb;
       ASSERT(bb_with_args.args.size() == target_bb->args.size());
-      generate_bb_args(bb_with_args, res, data);
+      std::array<MArgument *, 1> read_after{&cond};
+      generate_bb_args(bb_with_args, res, data, read_after);
       res.result.push_back(MInstr::cJmp(cond, data.bbs[bb_with_args.bb]));
     }
 
@@ -4058,7 +4059,8 @@ void base_rules(RuleSet &rules) {
       auto &bb_with_args = branch_instr->bbs[instr_id];
       auto target_bb = branch_instr->bbs[instr_id].bb;
       ASSERT(bb_with_args.args.size() == target_bb->args.size());
-      generate_bb_args(bb_with_args, res, data);
+      std::array<MArgument *, 1> read_after{&value};
+      generate_bb_args(bb_with_args, res, data, read_after);
       auto cond_val =
           valueToArg(branch_instr->args[instr_id], res.result, data.alloc);
       res.result.push_back(

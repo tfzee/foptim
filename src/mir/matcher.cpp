@@ -413,7 +413,8 @@ struct PhiPair {
 };
 
 void generate_bb_args(fir::BBRefWithArgs &args, MatchResult &res,
-                      ExtraMatchData &data) {
+                      ExtraMatchData &data,
+                      std::span<MArgument *const> read_after) {
   if (args.args.empty()) {
     return;
   }
@@ -436,6 +437,26 @@ void generate_bb_args(fir::BBRefWithArgs &args, MatchResult &res,
 
   if (pairs.empty()) {
     return;
+  }
+
+  // operands read after the copies (the compare of a cjmp) have to see the old
+  // values, so a register the copies overwrite is saved first
+  for (auto *op : read_after) {
+    for (const auto &pair : pairs) {
+      if (!op->uses_same_vreg(pair.to.reg)) {
+        continue;
+      }
+      for (auto *field : {&op->reg, &op->indx}) {
+        if (*field != pair.to.reg) {
+          continue;
+        }
+        auto save_reg = data.alloc.get_new_register(field->ty);
+        res.result.emplace_back(GBaseSubtype::mov,
+                                MArgument{save_reg, field->ty},
+                                MArgument{*field, field->ty});
+        *field = save_reg;
+      }
+    }
   }
 
   bool found_one = true;

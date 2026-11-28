@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <span>
 
 #include "config/compiler_config.hpp"
 #include "ir/basic_block_arg.hpp"
@@ -69,5 +70,6 @@ class GreedyMatcher {
 
 Type convert_type(fir::TypeR type);
 void generate_bb_args(fir::BBRefWithArgs &args, MatchResult &res,
-                      ExtraMatchData &data);
+                      ExtraMatchData &data,
+                      std::span<MArgument *const> read_after = {});
 }  // namespace foptim::fmir
