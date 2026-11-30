@@ -281,6 +281,7 @@ add_library (foptim OBJECT
                 ./src/mir/optim/mir_pipeline.cpp
                 ./src/mir/optim/reg_alloc.cpp
                 ./src/mir/optim/lvn.cpp
+                ./src/mir/optim/hoist_remat.cpp
                 ./src/mir/optim/dce.cpp
                 ./src/mir/optim/stack_slot_coalesce.cpp
                 ./src/mir/optim/calling_conv.cpp

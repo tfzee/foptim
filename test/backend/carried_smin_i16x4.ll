@@ -7,12 +7,14 @@ define i16 @f(ptr %p, i64 %n) {
 ; CHECK: func f ($2: i64, $3: i64, )
 ; CHECK-NEXT:  0:
 ; CHECK-NEXT:    $mm0: i16x4 = [const_legalizeVec_f_2]: i16x4
-; CHECK-NEXT:    clear $rax: i64
+; CHECK-NEXT:    clear $rcx: i64
 ; CHECK-NEXT:    jmp() -> 1
 ; CHECK-NEXT:  1:
-; CHECK-NEXT:    $mm1: i16x4 = [$rdi + $rax *2]: i16x4
+; CHECK-NEXT:    $mm1: i16x4 = [$rdi + $rcx *2]: i16x4
 ; CHECK-NEXT:    vSMin($mm0: i16x4, $mm1: i16x4, $mm0: i16x4, )
+; CHECK-NEXT:    $rax: i64 = $rcx: i64
 ; CHECK-NEXT:    $rax: i64 += 4: i64
+; CHECK-NEXT:    $rcx: i64 += 4: i64
 ; CHECK-NEXT:    cjmp_int_ult($rax: i64, $rsi: i64, ) -> 1
 ; CHECK-NEXT:    jmp() -> 2
 ; CHECK-NEXT:  2:

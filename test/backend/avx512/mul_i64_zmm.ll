@@ -6,25 +6,28 @@
 define void @mul(ptr noalias %a, ptr noalias %b, i64 %n) {
 ; CHECK: func mul ($2: i64, $3: i64, $4: i64, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $r8: i64 = 1: i64
-; CHECK-NEXT:    cmov_slt($r8: i64, $rdx: i64, $r8: i64, $rdx: i64, )
-; CHECK-NEXT:    $rcx: i64 = $r8: i64
-; CHECK-NEXT:    land2($rcx: i64, -8: i64, )
+; CHECK-NEXT:    $r8: i64 = $rdx: i64
+; CHECK-NEXT:    $r9: i64 = 1: i64
+; CHECK-NEXT:    cmov_slt($r9: i64, $r8: i64, $r9: i64, $r8: i64, )
+; CHECK-NEXT:    $rdx: i64 = $r9: i64
+; CHECK-NEXT:    land2($rdx: i64, -8: i64, )
 ; CHECK-NEXT:    clear $rax: i64
-; CHECK-NEXT:    cjmp_int_eq($rcx: i64, 0: i64, ) -> 5
+; CHECK-NEXT:    cjmp_int_eq($rdx: i64, 0: i64, ) -> 5
 ; CHECK-NEXT:    jmp() -> 1
 ; CHECK-NEXT:  1:
-; CHECK-NEXT:    clear $rax: i64
+; CHECK-NEXT:    clear $rcx: i64
 ; CHECK-NEXT:    jmp() -> 2
 ; CHECK-NEXT:  2:
-; CHECK-NEXT:    $zmm0: i64x8 = [$rdi + $rax *8]: i64x8
-; CHECK-NEXT:    $zmm0: i64x8 = $zmm0: i64x8 * [$rsi + $rax *8]: i64x8
-; CHECK-NEXT:    [$rdi + $rax *8]: i64x8 = $zmm0: i64x8
+; CHECK-NEXT:    $zmm0: i64x8 = [$rdi + $rcx *8]: i64x8
+; CHECK-NEXT:    $zmm0: i64x8 = $zmm0: i64x8 * [$rsi + $rcx *8]: i64x8
+; CHECK-NEXT:    [$rdi + $rcx *8]: i64x8 = $zmm0: i64x8
+; CHECK-NEXT:    $rax: i64 = $rcx: i64
 ; CHECK-NEXT:    $rax: i64 += 8: i64
-; CHECK-NEXT:    cjmp_int_ne($rax: i64, $rcx: i64, ) -> 2
+; CHECK-NEXT:    $rcx: i64 += 8: i64
+; CHECK-NEXT:    cjmp_int_ne($rax: i64, $rdx: i64, ) -> 2
 ; CHECK-NEXT:    jmp() -> 3
 ; CHECK-NEXT:  3:
-; CHECK-NEXT:    cjmp_int_eq($rcx: i64, $r8: i64, ) -> 7
+; CHECK-NEXT:    cjmp_int_eq($rdx: i64, $r9: i64, ) -> 7
 ; CHECK-NEXT:    jmp() -> 4
 ; CHECK-NEXT:  4:
 ; CHECK-NEXT:    jmp() -> 5
@@ -33,7 +36,7 @@ define void @mul(ptr noalias %a, ptr noalias %b, i64 %n) {
 ; CHECK-NEXT:    $rcx: i64 *= [$rsi + $rax *8]: i64
 ; CHECK-NEXT:    [$rdi + $rax *8]: i64 = $rcx: i64
 ; CHECK-NEXT:    $rax: i64 += 1: i64
-; CHECK-NEXT:    cjmp_int_eq($rax: i64, $rdx: i64, ) -> 7
+; CHECK-NEXT:    cjmp_int_eq($rax: i64, $r8: i64, ) -> 7
 ; CHECK-NEXT:    jmp() -> 6
 ; CHECK-NEXT:  6:
 ; CHECK-NEXT:    jmp() -> 5
@@ -70,11 +73,13 @@ define i64 @sum(ptr noalias %a, i64 %n) {
 ; CHECK-NEXT:    jmp() -> 1
 ; CHECK-NEXT:  1:
 ; CHECK-NEXT:    clear $ymm0: i64x4
-; CHECK-NEXT:    clear $rax: i64
+; CHECK-NEXT:    clear $rcx: i64
 ; CHECK-NEXT:    jmp() -> 2
 ; CHECK-NEXT:  2:
-; CHECK-NEXT:    $ymm0: i64x4 = $ymm0: i64x4 + [$rdi + $rax *8]: i64x4
+; CHECK-NEXT:    $ymm0: i64x4 = $ymm0: i64x4 + [$rdi + $rcx *8]: i64x4
+; CHECK-NEXT:    $rax: i64 = $rcx: i64
 ; CHECK-NEXT:    $rax: i64 += 4: i64
+; CHECK-NEXT:    $rcx: i64 += 4: i64
 ; CHECK-NEXT:    cjmp_int_ne($rax: i64, $rdx: i64, ) -> 2
 ; CHECK-NEXT:    jmp() -> 3
 ; CHECK-NEXT:  3:

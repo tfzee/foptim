@@ -12,8 +12,10 @@ define i8 @f(ptr %p, i64 %n) {
 ; CHECK-NEXT:  1:
 ; CHECK-NEXT:    $mm1: i8x8 = [$rdi + $rax]: i8x8
 ; CHECK-NEXT:    vSMin($mm0: i8x8, $mm1: i8x8, $mm0: i8x8, )
+; CHECK-NEXT:    $rcx: i64 = $rax: i64
+; CHECK-NEXT:    $rcx: i64 += 8: i64
 ; CHECK-NEXT:    $rax: i64 += 8: i64
-; CHECK-NEXT:    cjmp_int_ult($rax: i64, $rsi: i64, ) -> 1
+; CHECK-NEXT:    cjmp_int_ult($rcx: i64, $rsi: i64, ) -> 1
 ; CHECK-NEXT:    jmp() -> 2
 ; CHECK-NEXT:  2:
 ; CHECK-NEXT:    vpextr($eax: i32, $xmm0: i8x16, 0: i8, )

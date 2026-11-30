@@ -35,8 +35,8 @@ class CopyPropagation : public FunctionPass {
         auto input_arg = bb.instrs[instr_id].args[1];
         const auto target_uid = reg_to_uid(output_arg.reg);
         // the copy has to stay when the destination is alive out of the block,
-        // reading the source then only keeps it alive longer (LifetimeShortening
-        // does the reverse and shortens the source)
+        // reading the source then only keeps it alive longer
+        // (LifetimeShortening does the reverse and shortens the source)
         if (live._liveOut[bb_id][target_uid]) {
           continue;
         }
@@ -82,13 +82,16 @@ class CopyPropagation : public FunctionPass {
           // would have told us about that
           for (auto arg_id = 0; arg_id < target_instr.n_args; arg_id++) {
             if (target_instr.args[arg_id].uses_same_vreg(output_arg.reg)) {
-              if (target_instr.args[arg_id].ty == output_arg.ty &&
-                  target_instr.args[arg_id].reg == output_arg.reg) {
+              const bool same_ty =
+                  target_instr.args[arg_id].type ==
+                          MArgument::ArgumentType::VReg
+                      ? target_instr.args[arg_id].ty == output_arg.ty
+                      : true;
+              if (same_ty && target_instr.args[arg_id].reg == output_arg.reg) {
                 target_instr.args[arg_id].reg = input_arg.reg;
                 modified = true;
               }
-              if (target_instr.args[arg_id].ty == output_arg.ty &&
-                  target_instr.args[arg_id].indx == output_arg.reg) {
+              if (same_ty && target_instr.args[arg_id].indx == output_arg.reg) {
                 target_instr.args[arg_id].indx = input_arg.reg;
                 modified = true;
               }

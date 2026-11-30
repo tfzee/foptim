@@ -5,6 +5,7 @@
 #include "mir/optim/copy_prop.hpp"
 #include "mir/optim/dce.hpp"
 #include "mir/optim/function_pass.hpp"
+#include "mir/optim/hoist_remat.hpp"
 #include "mir/optim/inst_simplify.hpp"
 #include "mir/optim/legalization.hpp"
 #include "mir/optim/lifetime_shortening.hpp"
@@ -86,6 +87,13 @@ struct CopyPropagationConf : public FunctionPassConf<CopyPropagationConf> {
 struct LVNConf : public FunctionPassConf<LVNConf> {
   static constexpr const char *Name = "LVN";
   using Pass = ::foptim::fmir::LVN;
+  bool pass_parse(toml::table & /*unused*/) { return true; }
+  void construct_function_pass(Pass & /*unused*/) {};
+};
+
+struct HoistRematConf : public FunctionPassConf<HoistRematConf> {
+  static constexpr const char *Name = "HoistRemat";
+  using Pass = ::foptim::fmir::HoistRemat;
   bool pass_parse(toml::table & /*unused*/) { return true; }
   void construct_function_pass(Pass & /*unused*/) {};
 };

@@ -304,6 +304,9 @@ void update_def(const MInstr &instr, utils::BitSet<> &def) {
         case X86Subtype::vpack:
         case X86Subtype::vpacks:
         case X86Subtype::pext:
+        case X86Subtype::shlx:
+        case X86Subtype::shrx:
+        case X86Subtype::sarx:
         case X86Subtype::vpmulhw:
         case X86Subtype::vpmaddwd:
         case X86Subtype::vpmaddubsw:
@@ -699,6 +702,9 @@ void update_uses(const MInstr &instr, utils::BitSet<> &uses) {
         case X86Subtype::vpack:
         case X86Subtype::vpacks:
         case X86Subtype::pext:
+        case X86Subtype::shlx:
+        case X86Subtype::shrx:
+        case X86Subtype::sarx:
         case X86Subtype::vpmulhw:
         case X86Subtype::vpmaddwd:
         case X86Subtype::vpmaddubsw:

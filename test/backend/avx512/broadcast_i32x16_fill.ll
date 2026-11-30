@@ -5,30 +5,33 @@
 define void @fill(ptr noalias %p, i64 %n, i32 %v) {
 ; CHECK: func fill ($2: i64, $3: i64, $4: i32, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $r8: i64 = 1: i64
-; CHECK-NEXT:    cmov_slt($r8: i64, $rsi: i64, $r8: i64, $rsi: i64, )
-; CHECK-NEXT:    $rcx: i64 = $r8: i64
-; CHECK-NEXT:    land2($rcx: i64, -16: i64, )
-; CHECK-NEXT:    $mm0: f32 = $edx: i32
+; CHECK-NEXT:    $r8d: i32 = $edx: i32
+; CHECK-NEXT:    $r9: i64 = 1: i64
+; CHECK-NEXT:    cmov_slt($r9: i64, $rsi: i64, $r9: i64, $rsi: i64, )
+; CHECK-NEXT:    $rdx: i64 = $r9: i64
+; CHECK-NEXT:    land2($rdx: i64, -16: i64, )
+; CHECK-NEXT:    $mm0: f32 = $r8d: i32
 ; CHECK-NEXT:    vbroadcast($zmm0: i32x16, $mm0: f32, )
 ; CHECK-NEXT:    clear $rax: i64
-; CHECK-NEXT:    cjmp_int_eq($rcx: i64, 0: i64, ) -> 5
+; CHECK-NEXT:    cjmp_int_eq($rdx: i64, 0: i64, ) -> 5
 ; CHECK-NEXT:    jmp() -> 1
 ; CHECK-NEXT:  1:
-; CHECK-NEXT:    clear $rax: i64
+; CHECK-NEXT:    clear $rcx: i64
 ; CHECK-NEXT:    jmp() -> 2
 ; CHECK-NEXT:  2:
-; CHECK-NEXT:    [$rdi + $rax *4]: i32x16 = $zmm0: i32x16
+; CHECK-NEXT:    [$rdi + $rcx *4]: i32x16 = $zmm0: i32x16
+; CHECK-NEXT:    $rax: i64 = $rcx: i64
 ; CHECK-NEXT:    $rax: i64 += 16: i64
-; CHECK-NEXT:    cjmp_int_ne($rax: i64, $rcx: i64, ) -> 2
+; CHECK-NEXT:    $rcx: i64 += 16: i64
+; CHECK-NEXT:    cjmp_int_ne($rax: i64, $rdx: i64, ) -> 2
 ; CHECK-NEXT:    jmp() -> 3
 ; CHECK-NEXT:  3:
-; CHECK-NEXT:    cjmp_int_eq($rcx: i64, $r8: i64, ) -> 7
+; CHECK-NEXT:    cjmp_int_eq($rdx: i64, $r9: i64, ) -> 7
 ; CHECK-NEXT:    jmp() -> 4
 ; CHECK-NEXT:  4:
 ; CHECK-NEXT:    jmp() -> 5
 ; CHECK-NEXT:  5:
-; CHECK-NEXT:    [$rdi + $rax *4]: i32 = $edx: i32
+; CHECK-NEXT:    [$rdi + $rax *4]: i32 = $r8d: i32
 ; CHECK-NEXT:    $rax: i64 += 1: i64
 ; CHECK-NEXT:    cjmp_int_eq($rax: i64, $rsi: i64, ) -> 7
 ; CHECK-NEXT:    jmp() -> 6

@@ -6,41 +6,44 @@
 define void @f(ptr noalias %a, ptr noalias %b, ptr noalias %c, i64 %n) {
 ; CHECK: func f ($2: i64, $3: i64, $4: i64, $5: i64, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $r8: i64 = $rcx: i64
-; CHECK-NEXT:    $r9: i64 = 1: i64
-; CHECK-NEXT:    cmov_slt($r9: i64, $r8: i64, $r9: i64, $r8: i64, )
-; CHECK-NEXT:    cjmp_int_sgt($r8: i64, 0: i64, ) -> 3
+; CHECK-NEXT:    $r9: i64 = $rcx: i64
+; CHECK-NEXT:    $r8: i64 = $rdx: i64
+; CHECK-NEXT:    $r10: i64 = 1: i64
+; CHECK-NEXT:    cmov_slt($r10: i64, $r9: i64, $r10: i64, $r9: i64, )
+; CHECK-NEXT:    cjmp_int_sgt($r9: i64, 0: i64, ) -> 3
 ; CHECK-NEXT:    jmp() -> 1
 ; CHECK-NEXT:  1:
 ; CHECK-NEXT:    vzeroupper()
 ; CHECK-NEXT:    ret()
 ; CHECK-NEXT:  2:
-; CHECK-NEXT:    $mm0: f32 = [$rsi + $rax *4]: f32
-; CHECK-NEXT:    $mm0: f32 = $mm0: f32 + [$rdx + $rax *4]: f32
-; CHECK-NEXT:    [$rdi + $rax *4]: f32 = $mm0: f32
-; CHECK-NEXT:    $rcx: i64 = $rax: i64
-; CHECK-NEXT:    $rcx: i64 += 1: i64
+; CHECK-NEXT:    $mm0: f32 = [$rsi + $rcx *4]: f32
+; CHECK-NEXT:    $mm0: f32 = $mm0: f32 + [$r8 + $rcx *4]: f32
+; CHECK-NEXT:    [$rdi + $rcx *4]: f32 = $mm0: f32
+; CHECK-NEXT:    $rax: i64 = $rcx: i64
 ; CHECK-NEXT:    $rax: i64 += 1: i64
-; CHECK-NEXT:    cjmp_int_slt($rcx: i64, $r8: i64, ) -> 2
+; CHECK-NEXT:    $rcx: i64 += 1: i64
+; CHECK-NEXT:    cjmp_int_slt($rax: i64, $r9: i64, ) -> 2
 ; CHECK-NEXT:    jmp() -> 1
 ; CHECK-NEXT:  3:
-; CHECK-NEXT:    $rcx: i64 = $r9: i64
-; CHECK-NEXT:    land2($rcx: i64, -16: i64, )
-; CHECK-NEXT:    clear $rax: i64
-; CHECK-NEXT:    cjmp_int_eq($rcx: i64, 0: i64, ) -> 2
+; CHECK-NEXT:    $rdx: i64 = $r10: i64
+; CHECK-NEXT:    land2($rdx: i64, -16: i64, )
+; CHECK-NEXT:    clear $rcx: i64
+; CHECK-NEXT:    cjmp_int_eq($rdx: i64, 0: i64, ) -> 2
 ; CHECK-NEXT:    jmp() -> 4
 ; CHECK-NEXT:  4:
 ; CHECK-NEXT:    clear $rax: i64
 ; CHECK-NEXT:    jmp() -> 5
 ; CHECK-NEXT:  5:
 ; CHECK-NEXT:    $zmm0: f32x16 = [$rsi + $rax *4]: f32x16
-; CHECK-NEXT:    $zmm0: f32x16 = $zmm0: f32x16 + [$rdx + $rax *4]: f32x16
+; CHECK-NEXT:    $zmm0: f32x16 = $zmm0: f32x16 + [$r8 + $rax *4]: f32x16
 ; CHECK-NEXT:    [$rdi + $rax *4]: f32x16 = $zmm0: f32x16
+; CHECK-NEXT:    $rcx: i64 = $rax: i64
+; CHECK-NEXT:    $rcx: i64 += 16: i64
 ; CHECK-NEXT:    $rax: i64 += 16: i64
-; CHECK-NEXT:    cjmp_int_ne($rax: i64, $rcx: i64, ) -> 5
+; CHECK-NEXT:    cjmp_int_ne($rcx: i64, $rdx: i64, ) -> 5
 ; CHECK-NEXT:    jmp() -> 6
 ; CHECK-NEXT:  6:
-; CHECK-NEXT:    cjmp_int_eq($rcx: i64, $r9: i64, ) -> 1
+; CHECK-NEXT:    cjmp_int_eq($rdx: i64, $r10: i64, ) -> 1
 ; CHECK-NEXT:    jmp() -> 7
 ; CHECK-NEXT:  7:
 ; CHECK-NEXT:    jmp() -> 2

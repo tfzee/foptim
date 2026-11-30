@@ -84,8 +84,9 @@ class LoopSimplify final : public FunctionPass {
     }
     for (auto p : cfg.bbrs[loop.head].pred) {
       if (!loop.contains(p)) {
-        h = mix(h ^ AnalysisManager::hash_instr(cfg.bbrs[p].bb->get_terminator()),
-                K);
+        h = mix(
+            h ^ AnalysisManager::hash_instr(cfg.bbrs[p].bb->get_terminator()),
+            K);
       }
     }
     return h;
@@ -219,6 +220,122 @@ class LoopSimplify final : public FunctionPass {
     return modified;
   }
 
+  // the back edge value of header argument repl is an add with nsw of repl
+  static bool back_add_nsw(CFG &cfg, const LoopInfo &loop,
+                           fir::BasicBlock head_bb, size_t i1, size_t i2,
+                           fir::ValueR repl) {
+    if (loop.tails.size() != 1) {
+      return false;
+    }
+    const size_t idx = repl == fir::ValueR{head_bb->args[i1]} ? i1 : i2;
+    auto term = cfg.bbrs[loop.tails[0]].bb->get_terminator();
+    for (size_t i = 0; i < term->bbs.size(); i++) {
+      if (term->bbs[i].bb != head_bb) {
+        continue;
+      }
+      const auto &edge = term->bbs[i].args;
+      if (idx >= edge.size() || edge[idx].is_invalid() ||
+          !edge[idx].is_instr()) {
+        return false;
+      }
+      auto add = edge[idx].as_instr();
+      return add->is(fir::BinaryInstrSubType::IntAdd) && add->NSW &&
+             add->args[0] == repl;
+    }
+    return false;
+  }
+
+  // x is a header argument or such an argument plus or minus a constant, all
+  // adds without signed wrap, so every value x takes is the exact integer of
+  static bool exact_iv(CFG &cfg, const LoopInfo &loop, fir::BasicBlock head_bb,
+                       fir::ValueR x, u32 d) {
+    if (x.is_bb_arg()) {
+      if (x.as_bb_arg()->get_parent() != head_bb || loop.tails.size() != 1) {
+        return false;
+      }
+      size_t idx = 0;
+      while (idx < head_bb->args.size() &&
+             fir::ValueR{head_bb->args[idx]} != x) {
+        idx++;
+      }
+      auto term = cfg.bbrs[loop.tails[0]].bb->get_terminator();
+      for (size_t i = 0; i < term->bbs.size(); i++) {
+        if (term->bbs[i].bb != head_bb) {
+          continue;
+        }
+        const auto &edge = term->bbs[i].args;
+        if (idx >= edge.size() || edge[idx].is_invalid() ||
+            !edge[idx].is_instr()) {
+          return false;
+        }
+        auto add = edge[idx].as_instr();
+        return add->is(fir::BinaryInstrSubType::IntAdd) && add->NSW &&
+               add->args[0] == x && add->args[1].is_constant_int();
+      }
+      return false;
+    }
+    if (d == 0 || !x.is_instr()) {
+      return false;
+    }
+    auto i = x.as_instr();
+    return (i->is(fir::BinaryInstrSubType::IntAdd) ||
+            i->is(fir::BinaryInstrSubType::IntSub)) &&
+           i->NSW && i->args[1].is_constant_int() &&
+           exact_iv(cfg, loop, head_bb, i->args[0], d - 1);
+  }
+
+  // x sdiv c of an induction variable {s,+,c*m} with s divisible by c is the
+  // induction variable {s/c,+,m}, which a header argument often already is
+  // (the loop counter of dst[i/3] with i += 3)
+  bool fold_exact_iv_div(CFG &cfg, LoopInfoAnalysis &loops, u32 loop_i) {
+    auto &loop = loops.info[loop_i];
+    if (cfg.bbrs[loop.head].pred.size() != loop.tails.size() + 1) {
+      return false;
+    }
+    ScalarEvo evo{cfg, loop};
+    auto head_bb = cfg.bbrs[loop.head].bb;
+    bool changed = false;
+    for (const u32 b : loop.body_nodes) {
+      for (auto x : cfg.bbrs[b].bb->instructions) {
+        if (!x->is(fir::BinaryInstrSubType::IntSDiv) || x->uses.empty() ||
+            !x->args[1].is_constant_int() ||
+            x.result_type()->get_bitwidth() > 64 ||
+            !exact_iv(cfg, loop, head_bb, x->args[0], 4)) {
+          continue;
+        }
+        const i128 c = x->args[1]
+                           .as_constant()
+                           ->as_apint_resized(x.result_type()->get_bitwidth())
+                           .to_i128();
+        const SCEVRef r = evo.get(x->args[0]);
+        if (c <= 0 || !evo.is_const_addrec(r)) {
+          continue;
+        }
+        const i128 start = evo.expr(evo.expr(r).a).cval_i();
+        const i128 step = evo.expr(evo.expr(r).b).cval_i();
+        if (start % c != 0 || step % c != 0) {
+          continue;
+        }
+        for (size_t a = 0; a < head_bb->args.size(); a++) {
+          const fir::ValueR va{head_bb->args[a]};
+          if (va.get_type() != x.result_type()) {
+            continue;
+          }
+          const SCEVRef ra = evo.get(va);
+          if (!evo.is_const_addrec(ra) ||
+              evo.expr(evo.expr(ra).a).cval_i() != start / c ||
+              evo.expr(evo.expr(ra).b).cval_i() != step / c) {
+            continue;
+          }
+          x.result().replace_all_uses(va);
+          changed = true;
+          break;
+        }
+      }
+    }
+    return changed;
+  }
+
   bool merge_same_diret_induct_var(CFG &cfg, LoopInfoAnalysis &loops,
                                    u32 loop_i) {
     // two header arguments {s1,+,c1} (kept) and {s2,+,c2} with c2 = r * c1 and
@@ -283,9 +400,13 @@ class LoopSimplify final : public FunctionPass {
           new_repl = b.build_itrunc(keep, repl.get_type());
         }
         if (ratio != 1) {
+          const bool exact = keep.get_type() == repl.get_type() &&
+                             start_keep * ratio == start_repl &&
+                             back_add_nsw(cfg, loop, head_bb, i1, i2, repl);
           new_repl = b.build_int_mul(
               new_repl,
-              fir::ValueR{ctx->get_constant_value(ratio, repl.get_type())});
+              fir::ValueR{ctx->get_constant_value(ratio, repl.get_type())},
+              false, exact);
         }
         repl.replace_all_uses(new_repl);
 
@@ -1418,9 +1539,12 @@ class LoopSimplify final : public FunctionPass {
                [&] {
                  return propagate_to_after_loop(cfg, dom, loops, loop_ip1 - 1);
                }) ||
-          step(4, [&] {
-            return merge_same_diret_induct_var(cfg, loops, loop_ip1 - 1);
-          })) {
+          step(4,
+               [&] {
+                 return merge_same_diret_induct_var(cfg, loops, loop_ip1 - 1);
+               }) ||
+          step(6,
+               [&] { return fold_exact_iv_div(cfg, loops, loop_ip1 - 1); })) {
         modified = true;
         // loop_ip1 = 0;
         // continue;
@@ -1430,8 +1554,7 @@ class LoopSimplify final : public FunctionPass {
       }
       if (sink_store_to_exits(func, cfg, dom, loops.info.at(loop_ip1 - 1)) ||
           dead_loop_elimination(cfg, loops, loop_ip1 - 1) ||
-          const_exit_value(ctx, cfg, dom, loops, loop_ip1 - 1,
-                           no_change)) {
+          const_exit_value(ctx, cfg, dom, loops, loop_ip1 - 1, no_change)) {
         modified = true;
         cfg.update(func, false);
         dom.update(cfg);

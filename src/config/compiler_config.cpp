@@ -211,6 +211,8 @@ std::optional<PassConfig *> setup_pass(std::string_view name, toml::table &cnf,
       pass = new fmir::CopyPropagationConf{};
     } else if (name == "LVN") {
       pass = new fmir::LVNConf{};
+    } else if (name == "HoistRemat") {
+      pass = new fmir::HoistRematConf{};
     } else if (name == "InstSimplifyEarly") {
       pass = new fmir::InstSimplifyEarlyConf{};
     } else if (name == "InstSimplify") {

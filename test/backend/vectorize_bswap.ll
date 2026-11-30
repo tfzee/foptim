@@ -5,12 +5,13 @@
 define void @bswap32(ptr noalias %d, ptr noalias %a, i64 %n) {
 ; CHECK: func bswap32 ($2: i64, $3: i64, $4: i64, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $r8: i64 = 1: i64
-; CHECK-NEXT:    cmov_slt($r8: i64, $rdx: i64, $r8: i64, $rdx: i64, )
-; CHECK-NEXT:    $rcx: i64 = $r8: i64
-; CHECK-NEXT:    land2($rcx: i64, -8: i64, )
-; CHECK-NEXT:    clear $rax: i64
-; CHECK-NEXT:    cjmp_int_eq($rcx: i64, 0: i64, ) -> 5
+; CHECK-NEXT:    $r8: i64 = $rdx: i64
+; CHECK-NEXT:    $r9: i64 = 1: i64
+; CHECK-NEXT:    cmov_slt($r9: i64, $r8: i64, $r9: i64, $r8: i64, )
+; CHECK-NEXT:    $rdx: i64 = $r9: i64
+; CHECK-NEXT:    land2($rdx: i64, -8: i64, )
+; CHECK-NEXT:    clear $rcx: i64
+; CHECK-NEXT:    cjmp_int_eq($rdx: i64, 0: i64, ) -> 5
 ; CHECK-NEXT:    jmp() -> 1
 ; CHECK-NEXT:  1:
 ; CHECK-NEXT:    clear $rax: i64
@@ -20,22 +21,24 @@ define void @bswap32(ptr noalias %d, ptr noalias %a, i64 %n) {
 ; CHECK-NEXT:    $ymm1: i8x32 = [const_legalizeVec_bswap32_0]: i8x32
 ; CHECK-NEXT:    vpshufb($ymm0: i8x32, $ymm0: i8x32, $ymm1: i8x32, )
 ; CHECK-NEXT:    [$rdi + $rax *4]: i8x32 = $ymm0: i8x32
+; CHECK-NEXT:    $rcx: i64 = $rax: i64
+; CHECK-NEXT:    $rcx: i64 += 8: i64
 ; CHECK-NEXT:    $rax: i64 += 8: i64
-; CHECK-NEXT:    cjmp_int_ne($rax: i64, $rcx: i64, ) -> 2
+; CHECK-NEXT:    cjmp_int_ne($rcx: i64, $rdx: i64, ) -> 2
 ; CHECK-NEXT:    jmp() -> 3
 ; CHECK-NEXT:  3:
-; CHECK-NEXT:    cjmp_int_eq($rcx: i64, $r8: i64, ) -> 6
+; CHECK-NEXT:    cjmp_int_eq($rdx: i64, $r9: i64, ) -> 6
 ; CHECK-NEXT:    jmp() -> 4
 ; CHECK-NEXT:  4:
 ; CHECK-NEXT:    jmp() -> 5
 ; CHECK-NEXT:  5:
-; CHECK-NEXT:    $ecx: i32 = [$rsi + $rax *4]: i32
-; CHECK-NEXT:    bswap($ecx: i32, $ecx: i32, )
-; CHECK-NEXT:    [$rdi + $rax *4]: i32 = $ecx: i32
-; CHECK-NEXT:    $rcx: i64 = $rax: i64
-; CHECK-NEXT:    $rcx: i64 += 1: i64
+; CHECK-NEXT:    $eax: i32 = [$rsi + $rcx *4]: i32
+; CHECK-NEXT:    bswap($eax: i32, $eax: i32, )
+; CHECK-NEXT:    [$rdi + $rcx *4]: i32 = $eax: i32
+; CHECK-NEXT:    $rax: i64 = $rcx: i64
 ; CHECK-NEXT:    $rax: i64 += 1: i64
-; CHECK-NEXT:    cjmp_int_slt($rcx: i64, $rdx: i64, ) -> 5
+; CHECK-NEXT:    $rcx: i64 += 1: i64
+; CHECK-NEXT:    cjmp_int_slt($rax: i64, $r8: i64, ) -> 5
 ; CHECK-NEXT:    jmp() -> 6
 ; CHECK-NEXT:  6:
 ; CHECK-NEXT:    vzeroupper()
@@ -59,12 +62,13 @@ exit:
 define void @bswap16(ptr noalias %d, ptr noalias %a, i64 %n) {
 ; CHECK: func bswap16 ($2: i64, $3: i64, $4: i64, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $r8: i64 = 1: i64
-; CHECK-NEXT:    cmov_slt($r8: i64, $rdx: i64, $r8: i64, $rdx: i64, )
-; CHECK-NEXT:    $rcx: i64 = $r8: i64
-; CHECK-NEXT:    land2($rcx: i64, -16: i64, )
-; CHECK-NEXT:    clear $rax: i64
-; CHECK-NEXT:    cjmp_int_eq($rcx: i64, 0: i64, ) -> 5
+; CHECK-NEXT:    $r8: i64 = $rdx: i64
+; CHECK-NEXT:    $r9: i64 = 1: i64
+; CHECK-NEXT:    cmov_slt($r9: i64, $r8: i64, $r9: i64, $r8: i64, )
+; CHECK-NEXT:    $rdx: i64 = $r9: i64
+; CHECK-NEXT:    land2($rdx: i64, -16: i64, )
+; CHECK-NEXT:    clear $rcx: i64
+; CHECK-NEXT:    cjmp_int_eq($rdx: i64, 0: i64, ) -> 5
 ; CHECK-NEXT:    jmp() -> 1
 ; CHECK-NEXT:  1:
 ; CHECK-NEXT:    clear $rax: i64
@@ -74,22 +78,24 @@ define void @bswap16(ptr noalias %d, ptr noalias %a, i64 %n) {
 ; CHECK-NEXT:    $ymm1: i8x32 = [const_legalizeVec_bswap16_0]: i8x32
 ; CHECK-NEXT:    vpshufb($ymm0: i8x32, $ymm0: i8x32, $ymm1: i8x32, )
 ; CHECK-NEXT:    [$rdi + $rax *2]: i8x32 = $ymm0: i8x32
+; CHECK-NEXT:    $rcx: i64 = $rax: i64
+; CHECK-NEXT:    $rcx: i64 += 16: i64
 ; CHECK-NEXT:    $rax: i64 += 16: i64
-; CHECK-NEXT:    cjmp_int_ne($rax: i64, $rcx: i64, ) -> 2
+; CHECK-NEXT:    cjmp_int_ne($rcx: i64, $rdx: i64, ) -> 2
 ; CHECK-NEXT:    jmp() -> 3
 ; CHECK-NEXT:  3:
-; CHECK-NEXT:    cjmp_int_eq($rcx: i64, $r8: i64, ) -> 6
+; CHECK-NEXT:    cjmp_int_eq($rdx: i64, $r9: i64, ) -> 6
 ; CHECK-NEXT:    jmp() -> 4
 ; CHECK-NEXT:  4:
 ; CHECK-NEXT:    jmp() -> 5
 ; CHECK-NEXT:  5:
-; CHECK-NEXT:    mov_zx($ecx: i32, [$rsi + $rax *2]: i16, )
-; CHECK-NEXT:    bswap($cx: i16, $cx: i16, )
-; CHECK-NEXT:    [$rdi + $rax *2]: i16 = $cx: i16
-; CHECK-NEXT:    $rcx: i64 = $rax: i64
-; CHECK-NEXT:    $rcx: i64 += 1: i64
+; CHECK-NEXT:    mov_zx($eax: i32, [$rsi + $rcx *2]: i16, )
+; CHECK-NEXT:    bswap($ax: i16, $ax: i16, )
+; CHECK-NEXT:    [$rdi + $rcx *2]: i16 = $ax: i16
+; CHECK-NEXT:    $rax: i64 = $rcx: i64
 ; CHECK-NEXT:    $rax: i64 += 1: i64
-; CHECK-NEXT:    cjmp_int_slt($rcx: i64, $rdx: i64, ) -> 5
+; CHECK-NEXT:    $rcx: i64 += 1: i64
+; CHECK-NEXT:    cjmp_int_slt($rax: i64, $r8: i64, ) -> 5
 ; CHECK-NEXT:    jmp() -> 6
 ; CHECK-NEXT:  6:
 ; CHECK-NEXT:    vzeroupper()
@@ -113,12 +119,13 @@ exit:
 define void @bswap64(ptr noalias %d, ptr noalias %a, i64 %n) {
 ; CHECK: func bswap64 ($2: i64, $3: i64, $4: i64, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $r8: i64 = 1: i64
-; CHECK-NEXT:    cmov_slt($r8: i64, $rdx: i64, $r8: i64, $rdx: i64, )
-; CHECK-NEXT:    $rcx: i64 = $r8: i64
-; CHECK-NEXT:    land2($rcx: i64, -4: i64, )
-; CHECK-NEXT:    clear $rax: i64
-; CHECK-NEXT:    cjmp_int_eq($rcx: i64, 0: i64, ) -> 5
+; CHECK-NEXT:    $r8: i64 = $rdx: i64
+; CHECK-NEXT:    $r9: i64 = 1: i64
+; CHECK-NEXT:    cmov_slt($r9: i64, $r8: i64, $r9: i64, $r8: i64, )
+; CHECK-NEXT:    $rdx: i64 = $r9: i64
+; CHECK-NEXT:    land2($rdx: i64, -4: i64, )
+; CHECK-NEXT:    clear $rcx: i64
+; CHECK-NEXT:    cjmp_int_eq($rdx: i64, 0: i64, ) -> 5
 ; CHECK-NEXT:    jmp() -> 1
 ; CHECK-NEXT:  1:
 ; CHECK-NEXT:    clear $rax: i64
@@ -128,22 +135,24 @@ define void @bswap64(ptr noalias %d, ptr noalias %a, i64 %n) {
 ; CHECK-NEXT:    $ymm1: i8x32 = [const_legalizeVec_bswap64_0]: i8x32
 ; CHECK-NEXT:    vpshufb($ymm0: i8x32, $ymm0: i8x32, $ymm1: i8x32, )
 ; CHECK-NEXT:    [$rdi + $rax *8]: i8x32 = $ymm0: i8x32
+; CHECK-NEXT:    $rcx: i64 = $rax: i64
+; CHECK-NEXT:    $rcx: i64 += 4: i64
 ; CHECK-NEXT:    $rax: i64 += 4: i64
-; CHECK-NEXT:    cjmp_int_ne($rax: i64, $rcx: i64, ) -> 2
+; CHECK-NEXT:    cjmp_int_ne($rcx: i64, $rdx: i64, ) -> 2
 ; CHECK-NEXT:    jmp() -> 3
 ; CHECK-NEXT:  3:
-; CHECK-NEXT:    cjmp_int_eq($rcx: i64, $r8: i64, ) -> 6
+; CHECK-NEXT:    cjmp_int_eq($rdx: i64, $r9: i64, ) -> 6
 ; CHECK-NEXT:    jmp() -> 4
 ; CHECK-NEXT:  4:
 ; CHECK-NEXT:    jmp() -> 5
 ; CHECK-NEXT:  5:
-; CHECK-NEXT:    $rcx: i64 = [$rsi + $rax *8]: i64
-; CHECK-NEXT:    bswap($rcx: i64, $rcx: i64, )
-; CHECK-NEXT:    [$rdi + $rax *8]: i64 = $rcx: i64
-; CHECK-NEXT:    $rcx: i64 = $rax: i64
-; CHECK-NEXT:    $rcx: i64 += 1: i64
+; CHECK-NEXT:    $rax: i64 = [$rsi + $rcx *8]: i64
+; CHECK-NEXT:    bswap($rax: i64, $rax: i64, )
+; CHECK-NEXT:    [$rdi + $rcx *8]: i64 = $rax: i64
+; CHECK-NEXT:    $rax: i64 = $rcx: i64
 ; CHECK-NEXT:    $rax: i64 += 1: i64
-; CHECK-NEXT:    cjmp_int_slt($rcx: i64, $rdx: i64, ) -> 5
+; CHECK-NEXT:    $rcx: i64 += 1: i64
+; CHECK-NEXT:    cjmp_int_slt($rax: i64, $r8: i64, ) -> 5
 ; CHECK-NEXT:    jmp() -> 6
 ; CHECK-NEXT:  6:
 ; CHECK-NEXT:    vzeroupper()

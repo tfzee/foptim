@@ -13,8 +13,14 @@ namespace foptim::fmir {
 // walking the predecessors of the tails) and whether it is cold (unreachable
 // or only leads to `unreach`).
 struct BlockInfo {
+  struct Loop {
+    u32 header;
+    TVec<u32> blocks;
+  };
   TVec<u32> loop_depth;
   TVec<u8> cold;
+  // one loop per header (loops that share a header are merged)
+  TVec<Loop> loops;
 };
 
 inline BlockInfo analyze_blocks(const MFunc &func, const CFG &cfg) {
@@ -70,9 +76,11 @@ inline BlockInfo analyze_blocks(const MFunc &func, const CFG &cfg) {
         }
       }
     }
+    auto &loop = info.loops.emplace_back(BlockInfo::Loop{h, {}});
     for (u32 b = 0; b < n; b++) {
       if (mark[b] == h + 1) {
         info.loop_depth[b]++;
+        loop.blocks.push_back(b);
       }
     }
   }

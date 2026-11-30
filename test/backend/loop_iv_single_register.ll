@@ -149,22 +149,20 @@ define void @mmult(i32 noundef %0, ptr noundef %1, ptr noundef %2, ptr noundef %
 ; CHECK-NEXT:    $r11: i64 = $rax: i64
 ; CHECK-NEXT:    $rdi: i64 = $rcx: i64
 ; CHECK-NEXT:    clear $esi: i32
-; CHECK-NEXT:    clear $rdx: i64
+; CHECK-NEXT:    clear $rcx: i64
 ; CHECK-NEXT:    jmp() -> 4
 ; CHECK-NEXT:  4:
-; CHECK-NEXT:    $rax: i64 = $rdx: i64
-; CHECK-NEXT:    $rdx: i64 = [$r10 + $rdx *8]: i64
-; CHECK-NEXT:    $ecx: i32 = [$r9 + $rax *4]: i32
-; CHECK-NEXT:    $ecx: i32 *= [$rdx + $rdi]: i32
-; CHECK-NEXT:    $ecx: i32 += $esi: i32
-; CHECK-NEXT:    $rdx: i64 = $rax: i64
-; CHECK-NEXT:    $rdx: i64 += 1: i64
-; CHECK-NEXT:    $esi: i32 = $ecx: i32
-; CHECK-NEXT:    cjmp_int_slt($rdx: i64, $r8: i64, ) -> 4
+; CHECK-NEXT:    $rdx: i64 = [$r10 + $rcx *8]: i64
+; CHECK-NEXT:    $eax: i32 = [$r9 + $rcx *4]: i32
+; CHECK-NEXT:    $eax: i32 *= [$rdx + $rdi]: i32
+; CHECK-NEXT:    $eax: i32 += $esi: i32
+; CHECK-NEXT:    $rcx: i64 += 1: i64
+; CHECK-NEXT:    $esi: i32 = $eax: i32
+; CHECK-NEXT:    cjmp_int_slt($rcx: i64, $r8: i64, ) -> 4
 ; CHECK-NEXT:    jmp() -> 5
 ; CHECK-NEXT:  5:
-; CHECK-NEXT:    $rax: i64 = [$r12 + $rbx]: i64
-; CHECK-NEXT:    [$rax + $rdi]: i32 = $ecx: i32
+; CHECK-NEXT:    $rcx: i64 = [$r12 + $rbx]: i64
+; CHECK-NEXT:    [$rcx + $rdi]: i32 = $eax: i32
 ; CHECK-NEXT:    lea($rcx: i64, [$r11*4 + 0]: i64, )
 ; CHECK-NEXT:    $rax: i64 = $r11: i64
 ; CHECK-NEXT:    $rax: i64 += 1: i64

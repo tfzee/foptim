@@ -118,6 +118,9 @@ bool is_applicable(GOpcode op, u32 sop) {
         case X86Subtype::vpack:
         case X86Subtype::vpacks:
         case X86Subtype::pext:
+        case X86Subtype::shlx:
+        case X86Subtype::shrx:
+        case X86Subtype::sarx:
         case X86Subtype::vpmulhw:
         case X86Subtype::vpmaddwd:
         case X86Subtype::vpmaddubsw:

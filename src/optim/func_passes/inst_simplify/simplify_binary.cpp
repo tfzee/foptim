@@ -526,7 +526,24 @@ bool simplify_linear(fir::Instr instr, fir::Context &ctx, WorkList &worklist) {
     return false;
   }
   fir::Builder b{instr};
+  // one leaf times a constant out of nodes that all do not wrap signed is the
+  // exact product, so the multiply does not wrap either (the most negative
+  // coefficient is left out, a product with it can wrap for the leaf -1)
+  const bool exact_product =
+      lf.terms.size() == 1 && lf.constant.is_zero() &&
+      !lf.terms[0].second.is_zero() &&
+      -lf.terms[0].second != lf.terms[0].second &&
+      std::all_of(lf.nodes.begin(), lf.nodes.end(), [](fir::Instr n) {
+        using ST = fir::BinaryInstrSubType;
+        return n->is(fir::InstrType::BinaryInstr) && n->NSW &&
+               (n->is(ST::IntAdd) || n->is(ST::IntSub) || n->is(ST::IntMul) ||
+                n->is(ST::Shl));
+      });
   auto res = emit_linear(lf, instr, &b, ctx, worklist, bw, n_ops);
+  if (exact_product && res.is_instr() &&
+      res.as_instr()->is(fir::BinaryInstrSubType::IntMul)) {
+    res.as_instr()->NSW = true;
+  }
   push_all_uses(worklist, instr);
   instr->replace_all_uses(res);
   instr.destroy();
@@ -829,7 +846,8 @@ static bool simplify_binary_impl(fir::Instr instr, fir::BasicBlock /*bb*/,
       instr.destroy();
       return true;
     }
-    // (x + c) - c is x, the result only loses possible poison so no flags needed
+    // (x + c) - c is x, the result only loses possible poison so no flags
+    // needed
     if (inner->subtype == instr->subtype && inner->is(instr->instr_type) &&
         inner->args[1].is_constant_int() && instr->args[1].is_constant_int() &&
         inner->args[1].as_constant()->as_apint_resized(
@@ -938,6 +956,79 @@ static bool simplify_binary_impl(fir::Instr instr, fir::BasicBlock /*bb*/,
       instr->replace_all_uses(res);
       instr.destroy();
       return true;
+    }
+  }
+
+  // (x * c) / c is x when the multiply does not wrap
+  if ((instr->is(fir::BinaryInstrSubType::IntSDiv) ||
+       instr->is(fir::BinaryInstrSubType::IntUDiv)) &&
+      instr->args[1].is_constant_int() && instr->args[0].is_instr()) {
+    auto mul = instr->args[0].as_instr();
+    const bool is_signed = instr->is(fir::BinaryInstrSubType::IntSDiv);
+    if (mul->is(fir::BinaryInstrSubType::IntMul) &&
+        (is_signed ? mul->NSW : mul->NUW) && mul->args[1].is_constant_int() &&
+        mul->args[1] == instr->args[1] && !instr->args[1].is_constant_int(0)) {
+      push_all_uses(worklist, instr);
+      instr->replace_all_uses(mul->args[0]);
+      instr.destroy();
+      return true;
+    }
+  }
+
+  // (x * 2^k) >>s k is x when the multiply does not wrap
+  if (instr->is(fir::BinaryInstrSubType::AShr) &&
+      instr->args[1].is_constant_int() && instr->args[0].is_instr()) {
+    const u32 w = instr->result_type()->get_bitwidth();
+    const u64 k = instr->args[1].as_constant()->as_apint_resized(w).to_u64();
+    auto mul = instr->args[0].as_instr();
+    if (k > 0 && k < w && mul->is(fir::BinaryInstrSubType::IntMul) &&
+        mul->NSW && mul->args[1].is_constant_int() &&
+        mul->args[1].as_constant()->as_apint_resized(w) ==
+            APInt(w, u64{1}).shl(static_cast<u32>(k))) {
+      push_all_uses(worklist, instr);
+      instr->replace_all_uses(mul->args[0]);
+      instr.destroy();
+      return true;
+    }
+  }
+
+  // the lowered signed division (m + ((m >>s w-1) >>u w-k)) >>s k of
+  // m = x * 2^k with nsw is x
+  if (instr->is(fir::BinaryInstrSubType::AShr) &&
+      instr->args[1].is_constant_int() && instr->args[0].is_instr()) {
+    const u32 w = instr->result_type()->get_bitwidth();
+    const u64 k = instr->args[1].as_constant()->as_apint_resized(w).to_u64();
+    auto add = instr->args[0].as_instr();
+    if (k > 0 && k < w && add->is(fir::BinaryInstrSubType::IntAdd)) {
+      for (size_t side = 0; side < 2; side++) {
+        const auto m = add->args[side];
+        const auto bias = add->args[1 - side];
+        if (!m.is_instr() || !bias.is_instr() ||
+            !bias.as_instr()->is(fir::BinaryInstrSubType::Shr)) {
+          continue;
+        }
+        auto sh = bias.as_instr();
+        if (!sh->args[1].is_constant_int() || !sh->args[0].is_instr() ||
+            sh->args[1].as_constant()->as_apint_resized(w).to_u64() != w - k) {
+          continue;
+        }
+        auto sign = sh->args[0].as_instr();
+        if (!sign->is(fir::BinaryInstrSubType::AShr) || sign->args[0] != m ||
+            !sign->args[1].is_constant_int()) {
+          continue;
+        }
+        auto mul = m.as_instr();
+        if (!mul->is(fir::BinaryInstrSubType::IntMul) || !mul->NSW ||
+            !mul->args[1].is_constant_int() ||
+            mul->args[1].as_constant()->as_apint_resized(w) !=
+                APInt(w, u64{1}).shl(static_cast<u32>(k))) {
+          continue;
+        }
+        push_all_uses(worklist, instr);
+        instr->replace_all_uses(mul->args[0]);
+        instr.destroy();
+        return true;
+      }
     }
   }
 
@@ -1309,7 +1400,8 @@ static bool simplify_binary_impl(fir::Instr instr, fir::BasicBlock /*bb*/,
       if (argi->is(fir::InstrType::BinaryInstr) &&
           argi->get_instr_subtype() == instr->get_instr_subtype() &&
           instr->args[1].is_constant_int() && argi->args[1].is_constant_int()) {
-        // (x op a) op b is x op (a + b), an overshift gives 0 (-1 or 0 for ashr)
+        // (x op a) op b is x op (a + b), an overshift gives 0 (-1 or 0 for
+        // ashr)
         const u32 bw = instr->result_type()->get_bitwidth();
         const i128 a = argi->args[1].as_constant()->as_int_sat();
         const i128 b = instr->args[1].as_constant()->as_int_sat();
@@ -1317,16 +1409,16 @@ static bool simplify_binary_impl(fir::Instr instr, fir::BasicBlock /*bb*/,
           fir::Builder buh{instr};
           fir::ValueR res;
           if (a + b < bw) {
-            res = buh.build_binary_op(
-                argi->args[0],
-                fir::ValueR{ctx->get_constant_value(a + b, instr->result_type())},
-                static_cast<fir::BinaryInstrSubType>(
-                    instr->get_instr_subtype()));
+            res = buh.build_binary_op(argi->args[0],
+                                      fir::ValueR{ctx->get_constant_value(
+                                          a + b, instr->result_type())},
+                                      static_cast<fir::BinaryInstrSubType>(
+                                          instr->get_instr_subtype()));
           } else if (instr->is(fir::BinaryInstrSubType::AShr)) {
-            res = buh.build_binary_op(
-                argi->args[0],
-                fir::ValueR{ctx->get_constant_value(bw - 1, instr->result_type())},
-                fir::BinaryInstrSubType::AShr);
+            res = buh.build_binary_op(argi->args[0],
+                                      fir::ValueR{ctx->get_constant_value(
+                                          bw - 1, instr->result_type())},
+                                      fir::BinaryInstrSubType::AShr);
           } else {
             res = fir::ValueR{ctx->get_constant_value(0, instr->result_type())};
           }

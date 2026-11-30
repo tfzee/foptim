@@ -28,23 +28,23 @@ define i32 @f(ptr %fn, i32 %x, ptr %p) {
 ; CHECK-NEXT:    clear $edx: i32
 ; CHECK-NEXT:    jmp() -> 1
 ; CHECK-NEXT:  1:
-; CHECK-NEXT:    lea($r10: i64, [g6]: i64, )
-; CHECK-NEXT:    lea($rax: i64, [g7]: i64, )
 ; CHECK-NEXT:    clear $mm1: f32
 ; CHECK-NEXT:    $r14: i64 = [$rbp + -16]: i64
 ; CHECK-NEXT:    $rsp: i64 -= 8: i32
 ; CHECK-NEXT:    push($rdx: i64, )
+; CHECK-NEXT:    lea($rax: i64, [g7]: i64, )
 ; CHECK-NEXT:    push($rax: i64, )
-; CHECK-NEXT:    push($r10: i64, )
+; CHECK-NEXT:    lea($rax: i64, [g6]: i64, )
+; CHECK-NEXT:    push($rax: i64, )
+; CHECK-NEXT:    lea($r10: i64, [g1]: i64, )
+; CHECK-NEXT:    lea($r11: i64, [g2]: i64, )
+; CHECK-NEXT:    lea($rbx: i64, [g3]: i64, )
 ; CHECK-NEXT:    lea($r12: i64, [g4]: i64, )
 ; CHECK-NEXT:    lea($r13: i64, [g5]: i64, )
-; CHECK-NEXT:    lea($rbx: i64, [g3]: i64, )
-; CHECK-NEXT:    lea($rax: i64, [g2]: i64, )
-; CHECK-NEXT:    lea($r10: i64, [g1]: i64, )
-; CHECK-NEXT:    lea($r11: i64, [g0]: i64, )
-; CHECK-NEXT:    $rdi: i64 = $r11: i64
+; CHECK-NEXT:    lea($rax: i64, [g0]: i64, )
+; CHECK-NEXT:    $rdi: i64 = $rax: i64
 ; CHECK-NEXT:    $rsi: i64 = $r10: i64
-; CHECK-NEXT:    $rdx: i64 = $rax: i64
+; CHECK-NEXT:    $rdx: i64 = $r11: i64
 ; CHECK-NEXT:    $rcx: i64 = $rbx: i64
 ; CHECK-NEXT:    $r8: i64 = $r12: i64
 ; CHECK-NEXT:    $r9: i64 = $r13: i64

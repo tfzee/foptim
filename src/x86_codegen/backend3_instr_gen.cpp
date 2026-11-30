@@ -3202,12 +3202,28 @@ size_t emit_x86(ZydisEncoderRequest &req, const fmir::MInstr &instr,
           bits == 32 ? ZYDIS_MNEMONIC_VPACKSSDW : ZYDIS_MNEMONIC_VPACKSSWB;
       return emit(out_buff, 0, &req);
     }
-    case fmir::X86Subtype::pext: {
+    case fmir::X86Subtype::pext:
+    case fmir::X86Subtype::shlx:
+    case fmir::X86Subtype::shrx:
+    case fmir::X86Subtype::sarx: {
       for (auto i = 0; i < req.operand_count; i++) {
         emit_operand(instr.args[i], req.operands[i], reloc_map, out_buff, i);
       }
       assert(req.operand_count == 3);
-      req.mnemonic = ZYDIS_MNEMONIC_PEXT;
+      switch (static_cast<fmir::X86Subtype>(instr.sop)) {
+        case fmir::X86Subtype::shlx:
+          req.mnemonic = ZYDIS_MNEMONIC_SHLX;
+          break;
+        case fmir::X86Subtype::shrx:
+          req.mnemonic = ZYDIS_MNEMONIC_SHRX;
+          break;
+        case fmir::X86Subtype::sarx:
+          req.mnemonic = ZYDIS_MNEMONIC_SARX;
+          break;
+        default:
+          req.mnemonic = ZYDIS_MNEMONIC_PEXT;
+          break;
+      }
       return emit(out_buff, 0, &req);
     }
     case fmir::X86Subtype::vpmulhw:

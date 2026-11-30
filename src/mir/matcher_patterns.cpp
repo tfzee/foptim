@@ -642,8 +642,8 @@ namespace {
 // the zext of a narrower count do not change the shift and are looked through,
 // and the low byte of the count register is moved without the mask of an
 // itrunc.
-MArgument move_shift_count(fir::Instr shift_instr, MArgument b,
-                           MatchResult &res, ExtraMatchData &data) {
+MArgument shift_count_arg(fir::Instr shift_instr, MArgument b, MatchResult &res,
+                          ExtraMatchData &data) {
   const auto bits = shift_instr->result_type()->as_int();
   fir::ValueR count = shift_instr->args[1];
   bool looked = false;
@@ -677,13 +677,46 @@ MArgument move_shift_count(fir::Instr shift_instr, MArgument b,
   if (looked) {
     b = valueToArg(count, res.result, data.alloc);
   }
+  return b;
+}
+
+MArgument move_shift_count(fir::Instr shift_instr, MArgument b,
+                           MatchResult &res, ExtraMatchData &data) {
+  b = shift_count_arg(shift_instr, b, res, data);
   const auto shift_reg_arg = MArgument(VReg::CL(), Type::Int8);
   if (b.ty == Type::Int8) {
     res.result.emplace_back(GBaseSubtype::mov, shift_reg_arg, b);
+  } else if (b.isReg() && (b.ty == Type::Int16 || b.ty == Type::Int32 ||
+                           b.ty == Type::Int64)) {
+    // the low byte of the register is all the shift reads
+    res.result.emplace_back(GBaseSubtype::mov, shift_reg_arg,
+                            MArgument(b.reg, Type::Int8));
   } else {
     res.result.emplace_back(GConvSubtype::itrunc, shift_reg_arg, b);
   }
   return shift_reg_arg;
+}
+
+// shlx / shrx / sarx (bmi2) take the count in any register of the operand
+// width, so only 32 and 64 bit shifts whose count has that width use them
+bool shift_with_bmi2(fir::Instr shift_instr, X86Subtype sub, MArgument res_reg,
+                     MArgument a, MArgument b, MatchResult &res,
+                     ExtraMatchData &data) {
+  if (!data.config.target.features.bmi2 || b.isImm() ||
+      (res_reg.ty != Type::Int32 && res_reg.ty != Type::Int64)) {
+    return false;
+  }
+  b = shift_count_arg(shift_instr, b, res, data);
+  if (b.ty != res_reg.ty || !b.isReg()) {
+    return false;
+  }
+  if (a.isImm()) {
+    auto reg = MArgument(data.alloc.get_new_register(res_reg.ty), res_reg.ty);
+    res.result.emplace_back(GBaseSubtype::mov, reg, a);
+    a = reg;
+  }
+  res.result.emplace_back(sub, res_reg, a, b);
+  return true;
 }
 
 void lower_vector_itrunc(MatchResult &res, ExtraMatchData &data, MArgument dst,
@@ -1893,8 +1926,8 @@ void arith_rules(RuleSet &rules) {
     // both are emitted at the add so it is the user that nothing may write
     // memory in front of
     auto mul_arg1 = valueToArg(mul_instr->args[0], res.result, data.alloc);
-    auto mul_arg2 = valueToArgPosMem(mul_instr->args[1], res.result,
-                                     data.alloc, add_instr);
+    auto mul_arg2 =
+        valueToArgPosMem(mul_instr->args[1], res.result, data.alloc, add_instr);
     auto add_arg2 = valueToArgPosMem(addend, res.result, data.alloc, add_instr);
 
     // TODO: need a fpcontract or fastmath flag for this
@@ -2360,8 +2393,8 @@ void base_binary_rules(RuleSet &rules) {
       a0 = helper_reg1;
     }
 
-    auto a1 = valueToArgPosMem(sub_instr->args[1], res.result, data.alloc,
-                               sub_instr);
+    auto a1 =
+        valueToArgPosMem(sub_instr->args[1], res.result, data.alloc, sub_instr);
     if (a1.isImm() || a1.isMem()) {
       // then we gucci
     } else if (res_reg.ty != a1.ty) {
@@ -2408,6 +2441,9 @@ void base_binary_rules(RuleSet &rules) {
     if (b.isImm()) {
       res.result.emplace_back(GBaseSubtype::mov, res_reg, a);
       res.result.emplace_back(GArithSubtype::shl2, res_reg, b);
+    } else if (shift_with_bmi2(shift_instr, X86Subtype::shlx, res_reg, a, b,
+                               res, data)) {
+      return true;
     } else {
       const auto shift_reg_arg = move_shift_count(shift_instr, b, res, data);
       res.result.emplace_back(GBaseSubtype::mov, res_reg, a);
@@ -2447,6 +2483,9 @@ void base_binary_rules(RuleSet &rules) {
     if (b.isImm()) {
       res.result.emplace_back(GBaseSubtype::mov, res_reg, a);
       res.result.emplace_back(GArithSubtype::shr2, res_reg, b);
+    } else if (shift_with_bmi2(shift_instr, X86Subtype::shrx, res_reg, a, b,
+                               res, data)) {
+      return true;
     } else {
       const auto shift_reg_arg = move_shift_count(shift_instr, b, res, data);
       res.result.emplace_back(GBaseSubtype::mov, res_reg, a);
@@ -2512,6 +2551,9 @@ void base_binary_rules(RuleSet &rules) {
     if (b.isImm()) {
       res.result.emplace_back(GBaseSubtype::mov, res_reg, a);
       res.result.emplace_back(GArithSubtype::sar2, res_reg, b);
+    } else if (shift_with_bmi2(shift_instr, X86Subtype::sarx, res_reg, a, b,
+                               res, data)) {
+      return true;
     } else {
       const auto shift_reg_arg = move_shift_count(shift_instr, b, res, data);
       res.result.emplace_back(GBaseSubtype::mov, res_reg, a);
@@ -4167,6 +4209,31 @@ void base_rules(RuleSet &rules) {
       res.result.emplace_back(GBaseSubtype::mov, res_reg, val);
       return true;
     }
+    if (sext_instr->args[0].get_type()->is_int() &&
+        can_fold_load(sext_instr->args[0], sext_instr)) {
+      const auto load = sext_instr->args[0].as_instr();
+      MatchResult load_res;
+      for (const auto &rule :
+           builtin_rules().rules_for(load->get_instr_type())) {
+        if (rule.subtype != 0 && rule.subtype != load->get_instr_subtype()) {
+          continue;
+        }
+        load_res.result.clear();
+        if (rule.generate(load, load_res, data)) {
+          break;
+        }
+        load_res.result.clear();
+      }
+      if (!load_res.result.empty() &&
+          load_res.result.back().is(GBaseSubtype::mov) &&
+          load_res.result.back().args[1].isMem()) {
+        val = load_res.result.back().args[1];
+        load_res.result.pop_back();
+        for (const auto &instr : load_res.result) {
+          res.result.push_back(instr);
+        }
+      }
+    }
     res.result.emplace_back(GConvSubtype::mov_sx, res_reg, val);
     return true;
   });
@@ -4308,6 +4375,23 @@ void base_rules(RuleSet &rules) {
     auto res_reg = valueToArg(itrunc_instr.result(), res.result, data.alloc);
     if (itrunc_instr.result_type()->is_vec()) {
       lower_vector_itrunc(res, data, res_reg, val);
+      return true;
+    }
+    const auto result_bits = itrunc_instr.result_type()->is_int()
+                                 ? itrunc_instr.result_type()->as_int()
+                                 : 0;
+    const bool only_stored =
+        (result_bits == 8 || result_bits == 16) &&
+        itrunc_instr.result().get_n_uses() == 1 &&
+        itrunc_instr->uses[0].user.is_valid() &&
+        itrunc_instr->uses[0].user->is(fir::InstrType::StoreInstr) &&
+        itrunc_instr->uses[0].user->args[1] == itrunc_instr.result() &&
+        itrunc_instr->uses[0].user->args[0] != itrunc_instr.result();
+    if (only_stored && val.isReg() && val.ty != res_reg.ty &&
+        (val.ty == Type::Int16 || val.ty == Type::Int32 ||
+         val.ty == Type::Int64)) {
+      res.result.emplace_back(GBaseSubtype::mov, res_reg,
+                              MArgument(val.reg, res_reg.ty));
       return true;
     }
     res.result.emplace_back(GConvSubtype::itrunc, res_reg, val);

@@ -241,6 +241,9 @@ passes = [
   "CopyPropagation",
   "InstSimplifyEarly",
   "DCE",
+  "HoistRemat",
+  "CopyPropagation",
+  "DCE",
 ]
 
 [pipeline.mir.default_release_CC1]
@@ -291,6 +294,7 @@ passes = [
 [pass.mir.CopyPropagation]
 [pass.mir.BBReordering]
 [pass.mir.LVN]
+[pass.mir.HoistRemat]
 [pass.mir.InstSimplifyEarly]
 [pass.mir.InstSimplify]
 [pass.mir.LifetimeShortening]
