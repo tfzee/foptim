@@ -842,8 +842,88 @@ TMap<u64, MInstr> find_rematerializable(MFunc &func,
   return remat;
 }
 
+// A copy between two spilled vregs that never hold different values at the
+// same time can use one slot, the copy then disappears. Without it every block
+// argument of a loop with many spilled values copies slot to slot on each
+// iteration.
+constexpr size_t MaxSlotGroup = 48;
+
+bool is_slot_copy(const MInstr &instr) {
+  return instr.is(GBaseSubtype::mov) && instr.n_args == 2 &&
+         instr.args[0].isReg() && instr.args[1].isReg() &&
+         !instr.args[0].reg.is_concrete() && !instr.args[1].reg.is_concrete() &&
+         instr.args[0].reg != instr.args[1].reg &&
+         get_size(instr.args[0].ty) >= 4 &&
+         get_size(instr.args[0].ty) == get_size(instr.args[1].ty);
+}
+
+// returns the group of every spilled vreg that shares its slot, vregs missing
+// from the map have a slot of their own
+TMap<u64, u32> group_spill_slots(const MFunc &func, const RegColl &lifetimes,
+                                 const TVec<u64> &needs_spilling,
+                                 const TMap<u64, Type> &spill_types,
+                                 const TMap<u64, MInstr> &remat) {
+  TMap<u64, u32> group_of;
+  TVec<TVec<u64>> members;
+  for (auto spill : needs_spilling) {
+    if (remat.contains(spill) || !lifetimes.contains(uid_to_reg(spill))) {
+      continue;
+    }
+    group_of.insert({spill, static_cast<u32>(members.size())});
+    members.push_back({spill});
+  }
+  const auto size_of = [&](u64 uid) {
+    return get_size(spill_types.at(uid_to_reg(uid).virt_id()));
+  };
+  for (const auto &bb : func.bbs) {
+    for (const auto &instr : bb.instrs) {
+      if (!is_slot_copy(instr)) {
+        continue;
+      }
+      const u64 d = reg_to_uid(instr.args[0].reg);
+      const u64 sr = reg_to_uid(instr.args[1].reg);
+      const auto dit = group_of.find(d);
+      const auto sit = group_of.find(sr);
+      if (dit == group_of.end() || sit == group_of.end() ||
+          dit->second == sit->second || size_of(d) != size_of(sr)) {
+        continue;
+      }
+      auto &gd = members[dit->second];
+      auto &gs = members[sit->second];
+      if (gd.size() + gs.size() > MaxSlotGroup) {
+        continue;
+      }
+      bool free = true;
+      for (auto a : gd) {
+        for (auto b : gs) {
+          if (size_of(a) != size_of(b) ||
+              lifetimes.collides(uid_to_reg(a), b) ||
+              lifetimes.collides(uid_to_reg(b), a)) {
+            free = false;
+            break;
+          }
+        }
+        if (!free) {
+          break;
+        }
+      }
+      if (!free) {
+        continue;
+      }
+      const u32 keep = dit->second;
+      const u32 gone = sit->second;
+      for (auto m : gs) {
+        group_of[m] = keep;
+        gd.push_back(m);
+      }
+      members[gone].clear();
+    }
+  }
+  return group_of;
+}
+
 bool do_spilling(MFunc &func, TVec<u64> &needs_spilling,
-                 u64 &new_virtual_reg_id) {
+                 u64 &new_virtual_reg_id, const RegColl &lifetimes) {
   if (needs_spilling.empty()) {
     return true;
   }
@@ -851,14 +931,40 @@ bool do_spilling(MFunc &func, TVec<u64> &needs_spilling,
 
   const auto remat = find_rematerializable(func, needs_spilling);
 
+  const auto group_of =
+      group_spill_slots(func, lifetimes, needs_spilling, spill_types, remat);
   TMap<u64, u64> spill_to_stack_slot;
+  TMap<u32, u64> group_slot;
   for (auto spill : needs_spilling) {
     if (remat.contains(spill)) {
       continue;
     }
     auto spill_type = spill_types.at(uid_to_reg(spill).virt_id());
+    const auto git = group_of.find(spill);
+    if (git != group_of.end()) {
+      auto sit = group_slot.find(git->second);
+      if (sit != group_slot.end()) {
+        spill_to_stack_slot.insert({spill, sit->second});
+        continue;
+      }
+    }
     auto stack_slot_id = func.create_stack_slot(get_size(spill_type));
     spill_to_stack_slot.insert({spill, stack_slot_id});
+    if (git != group_of.end()) {
+      group_slot.insert({git->second, stack_slot_id});
+    }
+  }
+  // the value is already in the shared slot
+  for (auto &bb : func.bbs) {
+    std::erase_if(bb.instrs, [&](const MInstr &instr) {
+      if (!is_slot_copy(instr)) {
+        return false;
+      }
+      const auto d = spill_to_stack_slot.find(reg_to_uid(instr.args[0].reg));
+      const auto sr = spill_to_stack_slot.find(reg_to_uid(instr.args[1].reg));
+      return d != spill_to_stack_slot.end() &&
+             sr != spill_to_stack_slot.end() && d->second == sr->second;
+    });
   }
   bool inserted_moves = false;
 
@@ -1151,7 +1257,7 @@ void RegAlloc2::apply(MFunc &func, const conf::CompConf & /*config*/) {
     // to a helper virtual reg and then retry
     {
       ZoneScopedN("spill and shit");
-      if (do_spilling(func, needs_spilling, new_virtual_reg_id)) {
+      if (do_spilling(func, needs_spilling, new_virtual_reg_id, lifetimes)) {
         coalesce_copies(func, model, lifetimes, final_vreg_assignments);
         replace_vargs(func.bbs, final_vreg_assignments);
         break;

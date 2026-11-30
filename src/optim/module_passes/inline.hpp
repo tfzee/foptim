@@ -342,18 +342,18 @@ class BaseInlineAdvisor {
       return true;
     }
 
-    if (n_inlined_instructions > 100 && n_inlined_calls > 50) {
-      if (debug_print) {
-        fmt::println("N already inlined a bunch");
-      }
-      return false;
-    }
-
     if (called_n_instrs <= (4 + info.n_args + (instr->has_result() ? 4 : 0))) {
       if (debug_print) {
         fmt::println("Y Shorter then setting up args");
       }
       return true;
+    }
+
+    if (n_inlined_instructions > 100 && n_inlined_calls > 50) {
+      if (debug_print) {
+        fmt::println("N already inlined a bunch");
+      }
+      return false;
     }
 
     bool all_args_are_constant_or_allocas = true;

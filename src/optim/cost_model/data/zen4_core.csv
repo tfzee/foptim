@@ -7,3 +7,5 @@ store_ports,2
 mispredict_penalty,13
 zmm_parts,2
 vpmaskmov_store_microcoded,1
+dtlb_l1_entries,72
+dtlb_l2_entries,3072

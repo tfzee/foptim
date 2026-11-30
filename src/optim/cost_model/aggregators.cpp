@@ -6,12 +6,15 @@
 #include "ir/basic_block.hpp"
 #include "ir/basic_block_arg.hpp"
 #include "ir/function.hpp"
+#include "ir/types.hpp"
 #include "ir/value.hpp"
 #include "optim/analysis/cfg.hpp"
 #include "optim/analysis/dominators.hpp"
 #include "optim/analysis/loop_analysis.hpp"
 #include "optim/cost_model/cost.hpp"
+#include "optim/analysis/mem/mem_access.hpp"
 #include "optim/cost_model/fir_lowering_estimate.hpp"
+#include "optim/cost_model/store_forward.hpp"
 #include "utils/map.hpp"
 #include "utils/set.hpp"
 
@@ -19,6 +22,14 @@ namespace foptim::optim::cost_model {
 BlockThroughputCost::BlockThroughputCost(fir::BasicBlock bb, const Machine &m) {
   TMap<fir::ValueR, double> finish_time;
   double port_uops[kNumPorts] = {};
+  // the stores of the block that are still in flight for a later load
+  struct StoreInfo {
+    size_t pos;
+    MemLoc loc;
+    double finish;
+  };
+  TVec<StoreInfo> stores;
+  size_t pos = 0;
 
   for (auto instr : bb->instructions) {
     CostCtx ctx;
@@ -34,7 +45,27 @@ BlockThroughputCost::BlockThroughputCost(fir::BasicBlock bb, const Machine &m) {
       }
     }
     const double lat = cost(instr, CostKind::Latency, ctx).value;
-    const double finish = ready + lat;
+    double finish = ready + lat;
+    if (instr->is(fir::InstrType::LoadInstr) && instr->has_one_result()) {
+      const MemLoc load{.ptr = decompose_ptr(instr->args[0]),
+                        .size = instr.result_type()->get_size()};
+      for (const auto &st : stores) {
+        if (!store_in_flight(m, pos - st.pos) ||
+            !load.ptr.same_base(st.loc.ptr) ||
+            !load.ptr.same_terms(st.loc.ptr)) {
+          continue;
+        }
+        const auto fwd = classify_forward(
+            load.ptr.offset - st.loc.ptr.offset, st.loc.size, load.size);
+        finish = std::max(finish, st.finish + forward_latency(m, fwd));
+      }
+    } else if (instr->is(fir::InstrType::StoreInstr)) {
+      stores.push_back({pos,
+                        {.ptr = decompose_ptr(instr->args[0]),
+                         .size = instr->args[1].get_type()->get_size()},
+                        finish});
+    }
+    pos++;
     if (instr->has_one_result()) {
       finish_time[instr.result()] = finish;
     }

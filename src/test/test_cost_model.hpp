@@ -14,6 +14,8 @@
 #include "optim/cost_model/fir_lowering_estimate.hpp"
 #include "optim/cost_model/machine.hpp"
 #include "optim/cost_model/op_desc.hpp"
+#include "optim/cost_model/store_forward.hpp"
+#include "optim/analysis/mem/mem_dep.hpp"
 
 namespace {
 using foptim::fir::ICmpInstrSubType;
@@ -458,3 +460,76 @@ TEST(CostModelBranch, CarriedLatencyFavorsTheBranch) {
 }
 
 }  // namespace
+
+TEST(CostModelTest, ClassifyForwardByteRanges) {
+  using cm::classify_forward;
+  using cm::ForwardResult;
+  // load inside the store
+  EXPECT_EQ(classify_forward(0, 8, 8), ForwardResult::Forwarded);
+  EXPECT_EQ(classify_forward(4, 8, 4), ForwardResult::Forwarded);
+  // load straddles the end, the start, or is wider than the store
+  EXPECT_EQ(classify_forward(4, 8, 8), ForwardResult::Fail);
+  EXPECT_EQ(classify_forward(-4, 8, 8), ForwardResult::Fail);
+  EXPECT_EQ(classify_forward(0, 8, 16), ForwardResult::Fail);
+  // ranges that only touch
+  EXPECT_EQ(classify_forward(8, 8, 8), ForwardResult::Independent);
+  EXPECT_EQ(classify_forward(-8, 8, 8), ForwardResult::Independent);
+}
+
+TEST(CostModelTest, StoreForwardWindowAndLatency) {
+  const cm::Machine m = test_machine();
+  EXPECT_TRUE(cm::store_in_flight(m, 1));
+  EXPECT_TRUE(cm::store_in_flight(m, m.core().store_forward_window));
+  EXPECT_FALSE(cm::store_in_flight(m, m.core().store_forward_window + 1));
+  EXPECT_DOUBLE_EQ(cm::forward_latency(m, cm::ForwardResult::Independent), 0.0);
+  EXPECT_GT(cm::forward_latency(m, cm::ForwardResult::Fail),
+            cm::forward_latency(m, cm::ForwardResult::Forwarded));
+}
+
+TEST(CostModelTest, LoopAccessDepRule) {
+  using foptim::optim::loop_access_dep;
+  using foptim::optim::MemDep;
+  // same address of one iteration
+  EXPECT_EQ(loop_access_dep(8, 8, 8, 0, 4), MemDep::Independent);
+  // one element apart, closer than vf iterations
+  EXPECT_EQ(loop_access_dep(8, 8, 8, 8, 4), MemDep::Dependent);
+  EXPECT_EQ(loop_access_dep(8, 8, 8, 8 * 4, 4), MemDep::Independent);
+  // partial overlap of different iterations, mixed sizes, invariant
+  EXPECT_EQ(loop_access_dep(8, 8, 8, 4, 4), MemDep::Dependent);
+  EXPECT_EQ(loop_access_dep(8, 8, 4, 0, 4), MemDep::Dependent);
+  EXPECT_EQ(loop_access_dep(0, 8, 8, 0, 4), MemDep::Dependent);
+}
+
+namespace {
+// store of 8 bytes at p, then a load of load_bytes at p + load_off
+double store_then_load_path(foptim::i64 load_off, foptim::u32 load_bits) {
+  foptim::fir::Context ctx{nullptr};
+  auto i64 = ctx.data->get_int_type(64);
+  auto ptr = ctx.data->get_ptr_type();
+  auto func = ctx.data->create_function(
+      "f", ctx.data->get_func_ty(ctx.data->get_int_type(load_bits), {ptr, i64}));
+  auto builder = func.builder();
+  auto entry = func.func->get_entry();
+  builder.at_end(entry);
+  const ValueR p = ValueR{entry->args[0]};
+  const ValueR v = ValueR{entry->args[1]};
+  builder.build_store(p, v, false, false);
+  const ValueR q = builder.build_ptr_add(
+      p, ValueR{ctx.data->get_constant_int(load_off, 64)});
+  const ValueR l = builder.build_load(ctx.data->get_int_type(load_bits), q,
+                                      false, false);
+  builder.build_return(l);
+  const cm::Machine m = test_machine();
+  return cm::BlockThroughputCost{entry, m}.critical_path();
+}
+}  // namespace
+
+TEST(CostModelTest, BlockCostChargesAFailedStoreForward) {
+  const cm::Machine m = test_machine();
+  const double apart = store_then_load_path(8, 64);
+  const double inside = store_then_load_path(4, 32);
+  const double straddle = store_then_load_path(4, 64);
+  EXPECT_GE(straddle, static_cast<double>(m.core().store_forward_fail));
+  EXPECT_GT(straddle, apart);
+  EXPECT_LT(inside, straddle);
+}

@@ -12,6 +12,7 @@
 #include "optim/analysis/dominators.hpp"
 #include "optim/analysis/loop_analysis.hpp"
 #include "optim/analysis/mem/alias_query.hpp"
+#include "optim/analysis/mem/alloca_escape.hpp"
 #include "optim/analysis/mem/basic_alias_test.hpp"
 #include "optim/helper/helper.hpp"
 
@@ -378,3 +379,60 @@ TEST(AliasQuery, ModRef) {
   EXPECT_EQ(q.mod_ref(m.loaded_a.as_instr(), stack), ModRef::NoModRef);
   EXPECT_EQ(q.mod_ref(m.loaded_a.as_instr(), arg), ModRef::Ref);
 }
+
+namespace {
+// an address that only a vector load, gather or masked store goes through does
+// not escape, the value stored by a masked store would
+TEST(AllocaEscape, VectorMemoryIntrinsicsDoNotEscape) {
+  foptim::fir::Context ctx{nullptr};
+  auto i32 = ctx.data->get_int_type(32);
+  auto i64 = ctx.data->get_int_type(64);
+  auto ptr = ctx.data->get_ptr_type();
+  auto v4 = ctx.data->get_vec_type(i32, 4);
+  auto v4i64 = ctx.data->get_vec_type(i64, 2);
+  auto f = ctx.data->create_function(
+      "f", ctx.data->get_func_ty(ctx.data->get_void_type(), {v4, v4i64}));
+  auto b = f.builder();
+  b.at_end(f.func->get_entry());
+  const ValueR mask{f.func->get_entry()->args[0]};
+  const ValueR idx{f.func->get_entry()->args[1]};
+  const ValueR a = b.build_alloca(ValueR{ctx.data->get_constant_value(64, i64)});
+  b.build_intrinsic(a, mask, mask, foptim::fir::IntrinsicSubType::MaskedLoad,
+                    v4);
+  b.build_intrinsic(a, mask, mask, foptim::fir::IntrinsicSubType::MaskedStore,
+                    ctx.data->get_void_type());
+  b.build_intrinsic(a, idx, foptim::fir::IntrinsicSubType::Gather, v4);
+  EXPECT_FALSE(foptim::optim::analyze_alloca_escape(a).escapes);
+  // the address as the stored value
+  auto q = b.build_alloca(ValueR{ctx.data->get_constant_value(64, i64)});
+  b.build_intrinsic(q, a, mask, foptim::fir::IntrinsicSubType::MaskedStore,
+                    ctx.data->get_void_type());
+  EXPECT_TRUE(foptim::optim::analyze_alloca_escape(a).escapes);
+  (void)ptr;
+}
+
+// a splat of the address into a vector of addresses, as the SLP vectorizer
+// builds for a gather, is the address again, but the vector still escapes when
+// something other than a load goes through it
+TEST(AllocaEscape, BroadcastOfTheAddressIsDerived) {
+  foptim::fir::Context ctx{nullptr};
+  auto i32 = ctx.data->get_int_type(32);
+  auto i64 = ctx.data->get_int_type(64);
+  auto v4 = ctx.data->get_vec_type(i32, 4);
+  auto v4i64 = ctx.data->get_vec_type(i64, 4);
+  auto f = ctx.data->create_function(
+      "f", ctx.data->get_func_ty(ctx.data->get_void_type(), {v4i64}));
+  auto b = f.builder();
+  b.at_end(f.func->get_entry());
+  const ValueR idx{f.func->get_entry()->args[0]};
+  const ValueR a = b.build_alloca(ValueR{ctx.data->get_constant_value(64, i64)});
+  const ValueR splat = b.build_vbroadcast(a, v4i64);
+  b.build_intrinsic(splat, idx, foptim::fir::IntrinsicSubType::Gather, v4);
+  EXPECT_FALSE(foptim::optim::analyze_alloca_escape(a).escapes);
+  // the splat as the value of a store
+  auto q = b.build_alloca(ValueR{ctx.data->get_constant_value(64, i64)});
+  b.build_intrinsic(q, splat, idx, foptim::fir::IntrinsicSubType::MaskedStore,
+                    ctx.data->get_void_type());
+  EXPECT_TRUE(foptim::optim::analyze_alloca_escape(a).escapes);
+}
+}  // namespace

@@ -558,7 +558,8 @@ class LICM final : public FunctionPass {
 
     // Reads can fault, so they only leave the loop if they run on every entry
     // anyway: in the header, behind an unconditional edge from the
-    // preheader, with nothing before them that has an effect.
+    // preheader, with nothing before them that has an effect other than a
+    // plain store.
     TSet<fir::Instr> runs_on_entry;
     if (pre_header->get_terminator()->is(fir::InstrType::BranchInstr)) {
       for (auto instr : cfg.bbrs[info.head].bb->instructions) {
@@ -571,6 +572,12 @@ class LICM final : public FunctionPass {
                    ->attribs.must_return) {
             break;
           }
+          continue;
+        }
+        // a plain store does not change whether the code behind it runs, if
+        // it faults the program is gone either way
+        if (instr->is(fir::InstrType::StoreInstr) && !instr->Volatile &&
+            !instr->Atomic) {
           continue;
         }
         if (instr->has_pot_sideeffects() || instr->is_critical()) {

@@ -24,6 +24,11 @@ bool assign_part_lanes(const Plan &plan, u32 vf, const Features &features,
 // loop skeleton only has to route the next values. Returns true if the IR
 // changed.
 bool route_exit_uses(fir::Context &ctx, CFG &cfg, LoopInfo &loop);
+// The same for loops with several exits that go to one block (an early exit
+// next to the latch): values of the loop used there are passed by every exit
+// edge, so the vector path that skips the scalar loop still has them.
+bool route_early_exit_uses(fir::Context &ctx, CFG &cfg, Dominators &dom,
+                           LoopInfo &loop);
 bool widen_bool_reductions(fir::Context &ctx, fir::Function &func, CFG &cfg,
                            LoopInfo &loop);
 

@@ -451,7 +451,7 @@ void shuffle_load_init(PlanNode &n) {
   n.shuf_mask = std::move(mask);
 }
 // lanes that read the anchor plus a constant multiple of the element size
-// become one gather with an index vector
+// become a gather node, emitted as scalar loads and inserts
 void gather_load_init(PlanNode &n, const TVec<fir::ValueR> &values) {
   fir::ValueR base0;
   const i64 elem = values[0].as_instr()->result_type()->get_size();
@@ -1078,7 +1078,9 @@ double model_cost(const PlanNode &n, u32 vf, const Features &f) {
         return kind_throughput(cm::OpKind::Load, bits, 1, is_float, f) +
                kind_throughput(cm::OpKind::Broadcast, bits, vf, is_float, f);
       }
-      return kind_throughput(cm::OpKind::Gather, bits, vf, is_float, f);
+      // lanes loaded one by one and inserted
+      return vf * (kind_throughput(cm::OpKind::Load, bits, 1, is_float, f) +
+                   kind_throughput(cm::OpKind::Insert, bits, vf, is_float, f));
     }
     if (gather) {
       if (gather_load_legal(bits, vf)) {

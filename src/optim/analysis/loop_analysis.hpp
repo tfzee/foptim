@@ -338,10 +338,13 @@ class TripCountAnalysis {
   // an inner loop and allow_inner_loops is set
   // outer_loops lets a `<=` exit be solved when the bound is the counter of an
   // enclosing loop that provably stays below the type maximum
+  // with latch_exit_only the loop may have more exits, the count of the exit
+  // test in the latch (single tail) is then an upper bound of the header
+  // executions (exit_iter + 1 at most)
   bool update(CFG &cfg, Dominators &dom, LoopInfo &info, ScalarEvo &evo,
               bool allow_inner_loops = false,
               const TVec<LoopInfo> *outer_loops = nullptr,
-              bool allow_modular = false);
+              bool allow_modular = false, bool latch_exit_only = false);
 };
 
 // Values of the loop's values when the loop is left through the trip count

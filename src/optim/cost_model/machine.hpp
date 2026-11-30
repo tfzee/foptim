@@ -66,6 +66,29 @@ struct CoreParams {
   u32 zmm_parts;
   // vpmaskmov stores are microcoded and slow
   bool vpmaskmov_store_microcoded;
+  // cycles from a store to a load that it fully contains
+  u32 store_forward_latency;
+  // cycles from the store to a load that overlaps it without being contained
+  // in it, the load waits until the store has left the store buffer
+  u32 store_forward_fail;
+  // instructions a store stays in flight, a load further behind reads the cache
+  u32 store_forward_window;
+  // cache lines that miss the L1D at once (its fill buffers)
+  u32 mlp_l1;
+  // cache lines that miss the L2 at once (its request queue), the limit of the
+  // misses that go to the L3 or to memory
+  u32 mlp_l2;
+  // bytes of the pages the data is assumed to lie on
+  u32 page_bytes;
+  // entries of the L1 and L2 data TLB (4 KiB pages)
+  u32 dtlb_l1_entries;
+  u32 dtlb_l2_entries;
+  // cycles for a load whose page is only in the L2 TLB, and the further cycles
+  // of a page walk when it is in neither
+  u32 dtlb_l2_penalty;
+  u32 page_walk_cycles;
+  // translation misses of the L1 DTLB that overlap
+  u32 dtlb_mlp;
 };
 
 // fitted knobs (data/<arch>_tune.csv), same fallback as the core parameters
@@ -99,6 +122,18 @@ class Machine {
   [[nodiscard]] double mem_latency() const;
   // sustained bytes per cycle of streaming from memory
   [[nodiscard]] double mem_bandwidth() const;
+  // cycles of latency one line that misses cache level c waits for, the next
+  // level serves it, memory for the last one
+  [[nodiscard]] double miss_latency(u32 level) const;
+  // lines that miss cache level c at once, the fill buffers of the L1 and the
+  // request queue of the L2 for the levels behind it
+  [[nodiscard]] double miss_parallelism(u32 level) const;
+  // cycles that n lines missing level c cost when the core waits for them,
+  // misses overlap up to miss_parallelism
+  [[nodiscard]] double miss_stall_cycles(u32 level, double lines) const;
+  // cycles that n lines missing level c take when a prefetcher streams them,
+  // the bandwidth of the level that serves them
+  [[nodiscard]] double miss_stream_cycles(u32 level, double lines) const;
 
  private:
   // table values with the sizes of the target config applied

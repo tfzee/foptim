@@ -172,6 +172,17 @@ inline AllocaEscapeInfo analyze_alloca_escape(fir::ValueR alloca_val,
             if (user->is(fir::IntrinsicSubType::Memcmp) && use.argId <= 1) {
               break;
             }
+            // vector loads and stores through the address, like a load or store
+            if ((user->is(fir::IntrinsicSubType::Gather) ||
+                 user->is(fir::IntrinsicSubType::MaskedLoad)) &&
+                use.argId == 0) {
+              memcpy_reads = true;
+              break;
+            }
+            if (user->is(fir::IntrinsicSubType::MaskedStore) &&
+                use.argId == 0) {
+              break;
+            }
             escape();
             return info;
           }
@@ -205,6 +216,14 @@ inline AllocaEscapeInfo analyze_alloca_escape(fir::ValueR alloca_val,
             }
             add(user.result());
             break;
+          case fir::InstrType::VectorInstr:
+            // a splat of the address, a vector of addresses for a gather
+            if (user->is(fir::VectorISubType::Broadcast)) {
+              add(user.result());
+              break;
+            }
+            escape();
+            return info;
           case fir::InstrType::BinaryInstr:
           case fir::InstrType::Conversion:
           case fir::InstrType::ITrunc:

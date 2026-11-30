@@ -33,6 +33,32 @@ bool reject(int line, fir::Instr instr) {
   return false;
 }
 
+// with DebugLoopRejects: the loop about to be planned, the rejections that
+// follow belong to it
+void debug_loop(const PlanEnv &env, const LoopInfo &loop) {
+  if constexpr (DebugLoopRejects) {
+    size_t n_instr = 0;
+    for (const u32 bb : loop.body_nodes) {
+      n_instr += env.cfg->bbrs[bb].bb->instructions.size();
+    }
+    fmt::println("loop head bb{} nbody {} ninstr {}", loop.head,
+                 loop.body_nodes.size(), n_instr);
+  }
+}
+
+// with DebugLoopRejects: how the address of a load or store that no recipe
+// takes evolves (a loop invariant one has no addrec)
+void debug_mem_reject(const LoopCtx &mc, fir::Instr instr) {
+  if constexpr (DebugLoopRejects) {
+    const auto r = mc.evo.get(instr->args[0]);
+    const bool addrec = mc.evo.is_addrec(r);
+    fmt::println("  address {} addrec {} step const {} invariant {}",
+                 instr->args[0], addrec,
+                 addrec && mc.evo.is_const(mc.evo.expr(r).b),
+                 mc.evo.expr(r).invariant);
+  }
+}
+
 bool is_reduction_sub(BinSub sub, bool assoc_float) {
   switch (sub) {
     case BinSub::IntAdd:
@@ -271,6 +297,14 @@ i64 loop_benefit(const Plan &plan, u32 vf, const Features &features,
       tput(cm::OpKind::IntAlu, 64, 1) +
       features.machine->table(cm::X86OpClass::CMP_JCC_FUSED).recip_throughput +
       l.mask_ops * tput(cm::OpKind::IntAlu, 32, vf);
+  // per early exit the parts of the exit mask are or-ed, moved to a scalar
+  // register, tested and branched on
+  const double n_exits = static_cast<double>(l.early_exits.size());
+  body +=
+      n_exits *
+      (static_cast<double>(max_parts) * tput(cm::OpKind::IntAlu, 32, vf) +
+       tput(cm::OpKind::IntAlu, 32, 1) +
+       features.machine->table(cm::X86OpClass::CMP_JCC_FUSED).recip_throughput);
   const i64 vtrip = trip / vf * vf;
   const i64 rest = trip - vtrip;
   // trip count check and the setup in front of the vector loop, and per
@@ -278,8 +312,10 @@ i64 loop_benefit(const Plan &plan, u32 vf, const Features &features,
   const double hred = std::countr_zero(vf) * (tput(cm::OpKind::Shuffle, 32, 4) +
                                               tput(cm::OpKind::IntAlu, 32, 4)) +
                       (max_parts - 1) * tput(cm::OpKind::IntAlu, 32, vf);
-  const double overhead =
-      8 * tput(cm::OpKind::IntAlu, 64, 1) + l.n_reductions * hred;
+  // the chunk that holds the exit runs again in the scalar loop
+  const double overhead = 8 * tput(cm::OpKind::IntAlu, 64, 1) +
+                          l.n_reductions * hred +
+                          (l.early_exits.empty() ? 0.0 : vf * s);
   const double vector_total = overhead +
                               static_cast<double>(vtrip / vf) * body +
                               static_cast<double>(rest) * s;
@@ -314,7 +350,9 @@ bool same_scalar(fir::ValueR a, fir::ValueR b, u32 depth) {
 }
 
 // The body blocks in reverse post order with the edges between them. The body
-// has to be acyclic apart from the back edge and may only be left by the latch.
+// has to be acyclic apart from the back edge. The latch closes the loop and
+// leaves it, other blocks may only leave it by a conditional branch with one
+// successor in the body (early exits).
 bool collect_blocks(CFG &cfg, const LoopInfo &loop, LoopData &l) {
   if (loop.tails.size() != 1 || loop.body_nodes.size() > MaxLoopBlocks) {
     return false;
@@ -330,9 +368,12 @@ bool collect_blocks(CFG &cfg, const LoopInfo &loop, LoopData &l) {
   auto visit = [&](auto &&self, u32 node) -> void {
     state[node] = 1;
     for (u32 succ : cfg.bbrs[node].succ) {
-      if (succ == head || !in_body(succ)) {
-        // only the latch may leave the body or close the loop
+      if (succ == head) {
+        // only the latch may close the loop
         ok &= node == tail;
+        continue;
+      }
+      if (!in_body(succ)) {
         continue;
       }
       const auto it = state.find(succ);
@@ -370,15 +411,30 @@ bool collect_blocks(CFG &cfg, const LoopInfo &loop, LoopData &l) {
         !term->is(fir::InstrType::CondBranchInstr)) {
       return false;
     }
+    u32 in_body_succs = 0;
+    bool leaves = false;
     for (u32 slot = 0; slot < term->bbs.size(); slot++) {
       const auto target = term->bbs[slot].bb;
       const u32 id = cfg.get_bb_id(target);
-      if (id == head || !in_body(id)) {
+      if (id == head) {
         continue;
       }
+      if (!in_body(id)) {
+        if (p + 1 != n) {
+          l.early_exits.push_back({.block = p, .slot = slot});
+          leaves = true;
+        }
+        continue;
+      }
+      in_body_succs++;
       const u32 t = idx_of.at(id);
       l.blocks[t].in_edges.push_back({.from = p, .slot = slot});
       succ_mask[p] |= 1U << t;
+    }
+    // an early exit block continues in the body on its other edge
+    if (leaves && (in_body_succs != 1 || term->bbs.size() != 2 ||
+                   !term->is(fir::InstrType::CondBranchInstr))) {
+      return false;
     }
   }
 
@@ -440,6 +496,82 @@ void count_scalar_cost(LoopData &l, const Features &features) {
   l.scalar_cost = cost;
 }
 
+// The object a pointer points into: its size and the offset of the pointer from
+// its start, for globals and allocas of constant size.
+struct ObjectBounds {
+  i128 offset = 0;
+  i128 size = 0;
+};
+std::optional<ObjectBounds> object_bounds(fir::ValueR ptr) {
+  i128 offset = 0;
+  while (ptr.is_instr() && ptr.as_instr()->is(BinSub::PtrAdd)) {
+    const auto off = ptr.as_instr()->get_arg(1);
+    if (!off.is_constant() || !off.as_constant()->is_int()) {
+      return std::nullopt;
+    }
+    offset += off.as_constant()->as_int();
+    ptr = ptr.as_instr()->get_arg(0);
+  }
+  if (ptr.is_constant() && ptr.as_constant()->is_global()) {
+    const auto glob = ptr.as_constant()->as_global();
+    if (glob->is_extern_decl()) {
+      return std::nullopt;
+    }
+    return ObjectBounds{.offset = offset,
+                        .size = static_cast<i128>(glob->n_bytes)};
+  }
+  if (ptr.is_instr() && ptr.as_instr()->is(fir::InstrType::AllocaInstr)) {
+    const auto size = ptr.as_instr()->get_arg(0);
+    if (size.is_constant() && size.as_constant()->is_int()) {
+      return ObjectBounds{.offset = offset,
+                          .size = size.as_constant()->as_int()};
+    }
+  }
+  return std::nullopt;
+}
+
+// start = object + constant
+std::optional<ObjectBounds> start_bounds(ScalarEvo &evo, SCEVRef start) {
+  const auto &e = evo.expr(start);
+  if (e.t == SCEVExpr::Type::Invariant) {
+    return object_bounds(e.val);
+  }
+  if (e.t != SCEVExpr::Type::Add) {
+    return std::nullopt;
+  }
+  for (const auto [other, c] : {std::pair{e.a, e.b}, std::pair{e.b, e.a}}) {
+    if (evo.is_const(c)) {
+      if (auto r = start_bounds(evo, other)) {
+        r->offset += evo.expr(c).cval_i();
+        return r;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+// Does the load stay inside one object in every iteration of the loop. The
+// vector loop reads the iterations behind an early exit too, which the scalar
+// loop never runs, so those reads have to be known not to fault. Needs a
+// constant trip count.
+bool load_in_object(ScalarEvo &evo, const LoopData &l, fir::Instr load) {
+  if (!l.const_trip || *l.const_trip < 1) {
+    return false;
+  }
+  const auto r = evo.get(load->args[0]);
+  if (!evo.is_addrec(r) || !evo.is_const(evo.expr(r).b)) {
+    return false;
+  }
+  const auto bounds = start_bounds(evo, evo.expr(r).a);
+  const i128 step = evo.expr(evo.expr(r).b).cval_i();
+  if (!bounds || step <= 0) {
+    return false;
+  }
+  const i128 last = bounds->offset + (*l.const_trip - 1) * step +
+                    static_cast<i128>(load->result_type()->get_size());
+  return bounds->offset >= 0 && last <= bounds->size;
+}
+
 bool build_loop_plan(PlanEnv &env, LoopInfo &loop, ScalarEvo &evo, Plan &plan) {
   auto &ctx = env.ctx;
   auto &cfg = *env.cfg;
@@ -465,7 +597,8 @@ bool build_loop_plan(PlanEnv &env, LoopInfo &loop, ScalarEvo &evo, Plan &plan) {
   const auto &exit_args = term->bbs[l.exit_edge].args;
 
   TripCountAnalysis tc;
-  if (!tc.update(cfg, *env.dom, loop, evo, false, nullptr, true) ||
+  if (!tc.update(cfg, *env.dom, loop, evo, false, nullptr, true,
+                 !l.early_exits.empty()) ||
       tc.exit_iter == InvalidSCEV || tc.from_bb != latch ||
       !evo.is_expandable(tc.exit_iter)) {
     return reject(__LINE__);
@@ -503,6 +636,21 @@ bool build_loop_plan(PlanEnv &env, LoopInfo &loop, ScalarEvo &evo, Plan &plan) {
       }
     }
     return std::nullopt;
+  };
+
+  // An early exit edge may pass any scalar value of the loop, the vector loop
+  // never takes it and the scalar loop that runs the exit has the value.
+  auto early_use = [&](const fir::Use &u) {
+    if (u.type != fir::UseType::BBArg) {
+      return false;
+    }
+    for (const auto &ee : l.early_exits) {
+      if (u.user == l.blocks[ee.block].bb->get_terminator() &&
+          u.argId == ee.slot) {
+        return true;
+      }
+    }
+    return false;
   };
 
   // header arguments are induction variables or reductions
@@ -750,7 +898,7 @@ bool build_loop_plan(PlanEnv &env, LoopInfo &loop, ScalarEvo &evo, Plan &plan) {
       }
       for (const auto &u : av.as_bb_arg()->uses) {
         const bool ok =
-            (next.is_valid() && u.user == next) ||
+            early_use(u) || (next.is_valid() && u.user == next) ||
             ((form == Form::Select || form == Form::SelectMinMax) &&
              u.user == sel) ||
             ((form == Form::PhiMinMax || form == Form::SelectMinMax) &&
@@ -767,20 +915,20 @@ bool build_loop_plan(PlanEnv &env, LoopInfo &loop, ScalarEvo &evo, Plan &plan) {
         next_uses.assign(next->uses.begin(), next->uses.end());
       }
       for (const auto &u : next_uses) {
-        bool ok = false;
+        bool ok = early_use(u);
         switch (form) {
           case Form::Direct:
             // back edge: only into the argument it is the accumulator of
-            ok = u.user == term && u.type == fir::UseType::BBArg &&
-                 !(u.argId == l.back_edge && u.bbArgId != k);
+            ok = ok || (u.user == term && u.type == fir::UseType::BBArg &&
+                        !(u.argId == l.back_edge && u.bbArgId != k));
             break;
           case Form::Select:
           case Form::SelectMinMax:
-            ok = u.user == sel;
+            ok = ok || u.user == sel;
             break;
           case Form::Phi:
           case Form::PhiMinMax:
-            ok = only_term_edge(u, join, join_arg);
+            ok = ok || only_term_edge(u, join, join_arg);
             break;
         }
         if (!ok) {
@@ -793,6 +941,9 @@ bool build_loop_plan(PlanEnv &env, LoopInfo &loop, ScalarEvo &evo, Plan &plan) {
                                ? sel->uses
                                : back.as_bb_arg()->uses;
         for (const auto &u : uses) {
+          if (early_use(u)) {
+            continue;
+          }
           if (u.user != term || u.type != fir::UseType::BBArg ||
               (u.argId == l.back_edge && u.bbArgId != k)) {
             return reject(__LINE__);
@@ -973,7 +1124,8 @@ bool build_loop_plan(PlanEnv &env, LoopInfo &loop, ScalarEvo &evo, Plan &plan) {
       if (instr->is(fir::InstrType::LoadInstr) ||
           instr->is(fir::InstrType::StoreInstr)) {
         if (!has_loop_recipe || !recipe->match_loop(mc, instr, n)) {
-          return reject(__LINE__);
+          debug_mem_reject(mc, instr);
+          return reject(__LINE__, instr);
         }
         auto a = mem.index_of(instr);
         if (!a) {
@@ -984,6 +1136,10 @@ bool build_loop_plan(PlanEnv &env, LoopInfo &loop, ScalarEvo &evo, Plan &plan) {
              (blk.mask_bits != 32 && blk.mask_bits != 64))) {
           // only 32 and 64 bit lanes have masked loads and stores
           return reject(__LINE__);
+        }
+        if (!l.early_exits.empty() && instr->is(fir::InstrType::LoadInstr) &&
+            !load_in_object(evo, l, instr)) {
+          return reject(__LINE__, instr);
         }
         l.accesses.push_back(
             {.instr = instr,
@@ -1019,6 +1175,14 @@ bool build_loop_plan(PlanEnv &env, LoopInfo &loop, ScalarEvo &evo, Plan &plan) {
     }
   }
   (void)n_instrs_total;
+  for (const auto &ee : l.early_exits) {
+    // the exit condition has to be a mask of the lanes that leave
+    const auto eb = edge_cond_bits(l.blocks[ee.block]);
+    // vmovmsk has no form for 16 bit lanes
+    if (!eb || *eb == 0 || *eb == 16) {
+      return reject(__LINE__);
+    }
+  }
   {
     const FeatureSet feature_set(env.ctx.config->target);
     count_scalar_cost(l, feature_set.features);
@@ -1029,7 +1193,7 @@ bool build_loop_plan(PlanEnv &env, LoopInfo &loop, ScalarEvo &evo, Plan &plan) {
 
   // an add of zext(mask) accumulates in the lanes of the mask, the lanes are
   // widened every few iterations (strips of the vector loop)
-  if (trip_bw >= 32) {
+  if (trip_bw >= 32 && l.early_exits.empty()) {
     for (u32 k = 0; k < back_args.size(); k++) {
       auto &acc = plan.nodes[k];
       const auto next = back_args[k];
@@ -1085,14 +1249,39 @@ bool build_loop_plan(PlanEnv &env, LoopInfo &loop, ScalarEvo &evo, Plan &plan) {
     return reject(__LINE__);
   }
 
+  // Blocks that the vector loop can reach behind the loop. Values of the loop
+  // used in other blocks behind an early exit stay valid, only the scalar loop
+  // gets there.
+  TVec<bool> after_loop(cfg.bbrs.size(), false);
+  if (!l.early_exits.empty()) {
+    TVec<u32> work{cfg.get_bb_id(term->bbs[l.exit_edge].bb)};
+    while (!work.empty()) {
+      const u32 b = work.back();
+      work.pop_back();
+      if (after_loop[b]) {
+        continue;
+      }
+      after_loop[b] = true;
+      for (u32 succ : cfg.bbrs[b].succ) {
+        work.push_back(succ);
+      }
+    }
+  }
   // check the uses outside of the loop and of the vector values
   auto check_uses = [&](fir::ValueR v, const PlanNode *n) {
     const auto &uses = v.is_instr() ? v.as_instr()->uses : v.as_bb_arg()->uses;
     const bool vec = n != nullptr && is_vector_shape(n->shape) &&
                      n->kind != NodeKind::Reduction;
     for (const auto &u : uses) {
+      if (early_use(u)) {
+        continue;
+      }
       if (!block_of(u.user->get_parent())) {
-        return reject(__LINE__);
+        if (l.early_exits.empty() ||
+            after_loop[cfg.get_bb_id(u.user->get_parent())]) {
+          return reject(__LINE__);
+        }
+        continue;
       }
       if (u.user->get_parent() != latch || u.user != term) {
         if (!vec || !(u.user->is(fir::InstrType::BranchInstr) ||
@@ -1188,6 +1377,7 @@ class LoopSeedProvider final : public SeedProvider {
   }
 
   bool plan_pure(PlanEnv &env, Seed &seed, Plan &plan) final {
+    debug_loop(env, *seed.loop);
     const FeatureSet feature_set(env.ctx.config->target);
     const auto &features = feature_set.features;
     plan.space = LaneSpace::LoopIter;
@@ -1234,6 +1424,11 @@ class LoopSeedProvider final : public SeedProvider {
       for (size_t i = 0; i < acc.size() && deps_ok; i++) {
         for (size_t j = i + 1; j < acc.size() && deps_ok; j++) {
           deps_ok = dep.query(acc[i], acc[j], vf) == MemDep::Independent;
+          if constexpr (DebugLoopRejects) {
+            if (!deps_ok) {
+              fmt::println("  vf {} accesses {} and {} may overlap", vf, i, j);
+            }
+          }
         }
       }
       if (deps_ok) {
@@ -1480,6 +1675,87 @@ bool route_exit_uses(fir::Context &ctx, CFG &cfg, LoopInfo &loop) {
     term.add_bb_arg(exit_edge, instr.result());
     instr.result().replace_uses_outside_block(hdr, fir::ValueR{arg});
     changed = true;
+  }
+  return changed;
+}
+
+bool route_early_exit_uses(fir::Context &ctx, CFG &cfg, Dominators &dom,
+                           LoopInfo &loop) {
+  if (loop.tails.size() != 1) {
+    return false;
+  }
+  // every exit edge goes to one block that only the loop reaches
+  struct ExitEdge {
+    fir::BasicBlock from;
+    u32 from_node;
+    u16 slot;
+  };
+  TVec<ExitEdge> edges;
+  auto exit_bb = fir::BasicBlock{fir::BasicBlock::invalid()};
+  for (u32 node : loop.body_nodes) {
+    auto t = cfg.bbrs[node].bb->get_terminator();
+    for (u16 slot = 0; slot < t->bbs.size(); slot++) {
+      const auto target = t->bbs[slot].bb;
+      if (loop.contains(cfg.get_bb_id(target))) {
+        continue;
+      }
+      if (exit_bb.is_valid() && exit_bb != target) {
+        return false;
+      }
+      exit_bb = target;
+      edges.push_back(
+          {.from = cfg.bbrs[node].bb, .from_node = node, .slot = slot});
+    }
+  }
+  if (edges.size() < 2) {
+    return false;
+  }
+  for (u32 pred : cfg.bbrs[cfg.get_bb_id(exit_bb)].pred) {
+    if (!loop.contains(pred)) {
+      return false;
+    }
+  }
+  auto route = [&](fir::ValueR v, u32 def_node) {
+    TVec<fir::Use> outside;
+    const auto &uses = v.is_instr() ? v.as_instr()->uses : v.as_bb_arg()->uses;
+    for (const auto &u : uses) {
+      if (!loop.contains(cfg.get_bb_id(u.user->get_parent()))) {
+        outside.push_back(u);
+      }
+    }
+    if (outside.empty()) {
+      return false;
+    }
+    for (const auto &e : edges) {
+      if (!dom.dominates(def_node, e.from_node)) {
+        return false;
+      }
+    }
+    auto arg =
+        ctx->storage.insert_bb_arg(fir::BBArgumentData{exit_bb, v.get_type()});
+    exit_bb.add_arg(arg);
+    for (const auto &e : edges) {
+      e.from->get_terminator().add_bb_arg(e.slot, v);
+    }
+    for (auto &u : outside) {
+      u.replace_use(fir::ValueR{arg});
+    }
+    return true;
+  };
+  bool changed = false;
+  for (u32 node : loop.body_nodes) {
+    auto bb = cfg.bbrs[node].bb;
+    for (auto a : bb->args) {
+      changed |= route(fir::ValueR{a}, node);
+    }
+    const size_t n_instrs = bb->instructions.size();
+    for (size_t idx = 0; idx + 1 < n_instrs; idx++) {
+      auto instr = bb->instructions[idx];
+      if (instr.is_multi_result() || instr.result_type()->is_void()) {
+        continue;
+      }
+      changed |= route(instr.result(), node);
+    }
   }
   return changed;
 }

@@ -787,6 +787,16 @@ SCEVRef ScalarEvo::mk_add(SCEVRef a, SCEVRef b) {
       exprs[ea.b].bw == bw) {
     return mk_add(ea.a, mk_const(exprs[ea.b].cval + eb.cval));
   }
+  // x + (y + c) ==> (x + y) + c, so equal addresses that differ in a constant
+  // get the same shape and cancel
+  for (int swapped = 0; swapped < 2; swapped++) {
+    if (eb.t == T::Add && exprs[eb.b].t == T::Const && exprs[eb.b].bw == bw &&
+        ea.t != T::Const) {
+      return mk_add(mk_add(a, eb.a), eb.b);
+    }
+    std::swap(a, b);
+    std::swap(ea, eb);
+  }
   // x + (x * -1) ==> 0, (x + c) + (x * -1) ==> c, x + (x + c) * -1 ==> -c
   const auto negates = [&](const SCEVExpr &n, SCEVRef x) {
     return n.t == T::Mul && exprs[n.b].t == T::Const &&
@@ -2738,20 +2748,30 @@ SCEVRef two_recurrence_exit_iteration(CFG &cfg, const LoopInfo &linfo,
 bool TripCountAnalysis::update(CFG &cfg, Dominators &dom, LoopInfo &linfo,
                                ScalarEvo &evo, bool allow_inner_loops,
                                const TVec<LoopInfo> *outer_loops,
-                               bool allow_modular) {
+                               bool allow_modular, bool latch_exit_only) {
   modular = false;
   exit_iter = InvalidSCEV;
   const_exit_iter = std::nullopt;
   cmp_rec = InvalidSCEV;
   cmp_limit = InvalidSCEV;
   cmp_signed = cmp_unsigned = false;
-  if (linfo.leaving_nodes.size() != 1) {
-    return false;
+  u32 leaving = 0;
+  if (latch_exit_only) {
+    if (linfo.tails.size() != 1 ||
+        std::ranges::find(linfo.leaving_nodes, linfo.tails[0]) ==
+            linfo.leaving_nodes.end()) {
+      return false;
+    }
+    leaving = linfo.tails[0];
+  } else {
+    if (linfo.leaving_nodes.size() != 1) {
+      return false;
+    }
+    leaving = linfo.leaving_nodes[0];
   }
   auto in_loop = [&](fir::BasicBlock bb) {
     return linfo.contains(cfg.get_bb_id(bb));
   };
-  const u32 leaving = linfo.leaving_nodes[0];
 
   // the exit test has to be executed exactly once per header execution:
   // it dominates every back edge and there are no inner loops
@@ -2905,9 +2925,9 @@ bool TripCountAnalysis::update(CFG &cfg, Dominators &dom, LoopInfo &linfo,
   if (pred == ICmpSub::NE &&
       !(evo.is_const(start_ref) && evo.is_const(limit_ref))) {
     // stepping by one the counter cannot skip the limit, and with an add that
-    // must not wrap it cannot start on the other side either since it would wrap
-    // before reaching it. So q != limit runs exactly like q < limit (q > limit
-    // counting down) in that signedness
+    // must not wrap it cannot start on the other side either since it would
+    // wrap before reaching it. So q != limit runs exactly like q < limit (q >
+    // limit counting down) in that signedness
     const StepNoWrap nw = step_no_wrap(cfg, linfo, qv);
     if (step != 1 && step != -1) {
       return false;

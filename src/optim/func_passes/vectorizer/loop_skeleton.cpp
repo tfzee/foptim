@@ -148,9 +148,17 @@ LoopBlocks emit_loop(fir::Context &ctx, Plan &plan) {
       !narrow.empty() && !(l.const_trip && *l.const_trip / vf <= strip_iters);
   const u32 strip_lanes = strip_iters * vf;
 
+  // The vector loop tests the exit conditions of a chunk before anything is
+  // stored and leaves to the middle block at the start of the chunk, the scalar
+  // loop then runs the chunk and takes the exit.
+  const bool early = !l.early_exits.empty();
+  ASSERT(!early || narrow.empty());
+
   fir::Builder blocks{hdr};
   auto vpre = blocks.append_bb();
   auto vloop = blocks.append_bb();
+  auto vcont =
+      early ? blocks.append_bb() : fir::BasicBlock{fir::BasicBlock::invalid()};
   auto vstrip = has_strips ? blocks.append_bb()
                            : fir::BasicBlock{fir::BasicBlock::invalid()};
   auto vmid = blocks.append_bb();
@@ -220,6 +228,10 @@ LoopBlocks emit_loop(fir::Context &ctx, Plan &plan) {
       }
       mid_args[k].push_back(add_arg(vmid, n.type));
     }
+  }
+  fir::ValueR left_early;
+  if (early) {
+    left_early = add_arg(vmid, ctx->get_int_type(1));
   }
   // the strips: end of the current strip and the lanes left behind it, the
   // widened sums of the narrow accumulators
@@ -335,6 +347,10 @@ LoopBlocks emit_loop(fir::Context &ctx, Plan &plan) {
   {
     fir::Builder b{vloop};
     b.at_end(vloop);
+    // stores and the loop branch go behind the exit test
+    fir::Builder cont{early ? vcont : vloop};
+    cont.at_end(early ? vcont : vloop);
+    fir::Builder &cb = early ? cont : b;
     // scalars, and the first lane values of the induction variables
     TMap<fir::ValueR, fir::ValueR> vm;
     // vector values, one entry per register
@@ -613,13 +629,13 @@ LoopBlocks emit_loop(fir::Context &ctx, Plan &plan) {
           for (u32 p = 0; p < vals.size(); p++) {
             const auto addr = part_addr(ptr, p, st_lanes, n.type->get_size());
             if (mask) {
-              b.build_intrinsic(addr, (*mask)[p], vals[p],
-                                fir::IntrinsicSubType::MaskedStore,
-                                ctx->get_void_type());
+              cb.build_intrinsic(addr, (*mask)[p], vals[p],
+                                 fir::IntrinsicSubType::MaskedStore,
+                                 ctx->get_void_type());
               continue;
             }
             const fir::ValueR ops[] = {addr, vals[p]};
-            emit_node(ctx, b, n, st_lanes, ops);
+            emit_node(ctx, cb, n, st_lanes, ops);
           }
           break;
         }
@@ -776,7 +792,29 @@ LoopBlocks emit_loop(fir::Context &ctx, Plan &plan) {
     auto cond = b.build_int_cmp(next_vals[l.counter][0],
                                 has_strips ? loop_strip_end : end_counter,
                                 fir::ICmpInstrSubType::NE);
-    auto br = b.build_cond_branch(cond, vloop, has_strips ? vstrip : vmid);
+    if (early) {
+      // some lane of the chunk leaves the loop
+      std::optional<fir::ValueR> any;
+      for (const auto &ee : l.early_exits) {
+        Parts m = edge_mask({.from = ee.block, .slot = ee.slot});
+        for (size_t p = 1; p < m.size(); p++) {
+          m[0] = b.build_binary_op(m[0], m[p], BinSub::Or);
+        }
+        const auto bits = b.build_intrinsic(
+            m[0], fir::IntrinsicSubType::MoveMask, ctx->get_int_type(32));
+        const auto hit =
+            b.build_int_cmp(bits, cint(0, 32), fir::ICmpInstrSubType::NE);
+        any = any ? b.build_binary_op(*any, hit, BinSub::Or) : hit;
+      }
+      auto eb = b.build_cond_branch(*any, vmid, vcont);
+      for (u32 k = 0; k < n_args; k++) {
+        for (auto v : vec_args[k]) {
+          eb.add_bb_arg(0, v);
+        }
+      }
+      eb.add_bb_arg(0, cint(1, 1));
+    }
+    auto br = cb.build_cond_branch(cond, vloop, has_strips ? vstrip : vmid);
     // the accumulators of the middle block, the narrow ones are widened in the
     // strip block
     for (u32 k = 0; k < n_args; k++) {
@@ -784,6 +822,9 @@ LoopBlocks emit_loop(fir::Context &ctx, Plan &plan) {
         br.add_bb_arg(0, v);
         br.add_bb_arg(1, v);
       }
+    }
+    if (early) {
+      br.add_bb_arg(1, cint(0, 1));
     }
     if (has_strips) {
       br.add_bb_arg(0, loop_strip_end);
@@ -878,6 +919,12 @@ LoopBlocks emit_loop(fir::Context &ctx, Plan &plan) {
       finals.push_back(reduction_combine(b, n, red, pre_args[k]));
     }
     auto done = b.build_int_cmp(vtrip, total_trip, fir::ICmpInstrSubType::EQ);
+    if (early) {
+      // left early: the scalar loop runs the chunk that holds the exit
+      done = b.build_binary_op(
+          done, b.build_binary_op(left_early, cint(1, 1), BinSub::Xor),
+          BinSub::And);
+    }
     auto br = b.build_cond_branch(done, exit_bb, hdr);
     for (const auto &e : term->bbs[l.exit_edge].args) {
       fir::ValueR mapped = e;

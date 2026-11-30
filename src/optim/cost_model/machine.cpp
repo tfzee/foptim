@@ -98,4 +98,25 @@ double Machine::mem_latency() const { return mem_latency_; }
 
 double Machine::mem_bandwidth() const { return mem_bandwidth_; }
 
+double Machine::miss_latency(u32 level) const {
+  ASSERT(level < kNumCacheLevels);
+  return level + 1 == kNumCacheLevels ? mem_latency() : cache(level + 1).latency;
+}
+
+double Machine::miss_parallelism(u32 level) const {
+  ASSERT(level < kNumCacheLevels);
+  return level == 0 ? core().mlp_l1 : core().mlp_l2;
+}
+
+double Machine::miss_stall_cycles(u32 level, double lines) const {
+  return miss_latency(level) * lines / miss_parallelism(level);
+}
+
+double Machine::miss_stream_cycles(u32 level, double lines) const {
+  ASSERT(level < kNumCacheLevels);
+  const double bw = level + 1 == kNumCacheLevels ? mem_bandwidth()
+                                                 : cache(level + 1).bandwidth;
+  return lines * cache(level).line_size / bw;
+}
+
 }  // namespace foptim::optim::cost_model

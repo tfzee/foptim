@@ -132,6 +132,7 @@ bool Vectorizer::vectorize_loops(fir::Context &ctx, fir::Function &func,
   // planned and selected once and then every chosen plan is applied.
   for (auto &loop : linfo.info) {
     changed |= route_exit_uses(ctx, cfg, loop);
+    changed |= route_early_exit_uses(ctx, cfg, dom, loop);
   }
   auto provider = make_loop_seeds();
   for (auto &loop : linfo.info) {

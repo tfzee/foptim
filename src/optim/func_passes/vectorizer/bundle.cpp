@@ -207,18 +207,19 @@ fir::ValueR emit_tree(fir::Context &ctx, const Plan &plan, u32 id,
           return bb.build_vector_op(loads[0], second, mask_v, vty,
                                     fir::VectorISubType::Shuffle);
         }
-        const u32 idx_bits =
-            n.type->get_bitwidth() == 64 && n.n_lanes == 2 ? 64 : 32;
-        IRVec<fir::ConstantValueR> idx;
-        for (auto i : n.gather_idx) {
-          idx.push_back(ctx->get_constant_int(i, idx_bits));
-        }
+        // constant offsets, a hardware gather is slower than the loads
         const auto vty = ctx->get_vec_type(n.type, n.n_lanes);
-        auto idx_v = fir::ValueR{ctx->get_constant_value(
-            std::move(idx),
-            ctx->get_vec_type(ctx->get_int_type(idx_bits), n.n_lanes))};
-        return bb.build_intrinsic(n.value, idx_v, fir::IntrinsicSubType::Gather,
-                                  vty);
+        const i64 elem_bytes = n.type->get_size();
+        fir::ValueR vec = zero_vector(ctx, n.type, n.n_lanes);
+        for (u32 i = 0; i < n.n_lanes; i++) {
+          auto ptr = bb.build_ptr_add(
+              n.value, fir::ValueR{ctx->get_constant_int(
+                           n.gather_idx[i] * elem_bytes, 64)});
+          auto scalar = bb.build_load(n.type, ptr, false, false);
+          fir::ValueR idx[1] = {fir::ValueR{ctx->get_constant_int(i, 32)}};
+          vec = bb.build_insert_element(vec, scalar, idx, vty);
+        }
+        return vec;
       }
       if (n.shape == LaneShape::Consecutive) {
         fir::Builder bb{n.insert_loc};

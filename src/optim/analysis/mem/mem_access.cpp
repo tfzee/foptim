@@ -244,6 +244,10 @@ MemAccessInfo::MemAccessInfo(fir::Function &func) {
 }
 
 const MemAccess *MemAccessInfo::find(fir::Instr instr) const {
+  if (!instr->is(fir::InstrType::LoadInstr) &&
+      !instr->is(fir::InstrType::StoreInstr)) {
+    return nullptr;
+  }
   auto it = index.find(instr.result());
   return it == index.end() ? nullptr : &acc[it->second];
 }

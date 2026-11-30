@@ -348,8 +348,35 @@ class LLVMInstrinsicLowering final : public FunctionPass {
     instr.destroy();
   }
 
+  // the start of the lifetime of a scalar local ends the value of the previous
+  // scope, so Mem2Reg does not carry it around a loop (a store of the value an
+  // uninitialized load gets, DSE removes it when it is overwritten)
   void handle_lifetime(fir::Instr instr, fir::Function & /*func*/,
-                       fir::FunctionR /*callee*/) {
+                       fir::FunctionR callee) {
+    if (callee.func->name.starts_with("llvm.lifetime.start") &&
+        (instr->args.size() == 2 || instr->args.size() == 3) &&
+        instr->args.back().is_instr() &&
+        instr->args.back().as_instr()->is(fir::InstrType::AllocaInstr)) {
+      const auto alloca = instr->args.back().as_instr();
+      const auto ty = alloca->extra_type;
+      if (!ty.is_valid()) {
+        instr.destroy();
+        return;
+      }
+      // older LLVM versions have the size as first argument
+      const bool whole =
+          instr->args.size() == 2 ||
+          (instr->args[1].is_constant_int() &&
+           static_cast<u64>(instr->args[1].as_constant()->as_int()) ==
+               ty->get_size());
+      if ((ty->is_int() || ty->is_float() || ty->is_ptr()) && whole) {
+        fir::Builder bb{instr};
+        bb.build_store(
+            instr->args.back(),
+            uninit_load_value(instr->get_parent()->get_parent()->ctx, ty),
+            false, false);
+      }
+    }
     instr.destroy();
   }
 

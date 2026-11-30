@@ -132,7 +132,12 @@ def read_kv(csv_path):
         return {}
     lines = [x for x in csv_path.read_text().splitlines(keepends=True)
              if not x.lstrip().startswith("#")]
-    return {r["key"]: r["value"] for r in csv.DictReader(lines)}
+    out = {}
+    for r in csv.DictReader(lines):
+        if r["key"] in out:
+            raise SystemExit(f"{csv_path}: key {r['key']} is listed twice")
+        out[r["key"]] = r["value"]
+    return out
 
 
 def kv_lines(struct, var, arch_name, values):

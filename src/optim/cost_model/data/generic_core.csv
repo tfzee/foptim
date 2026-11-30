@@ -13,3 +13,14 @@ n_gp_regs,14
 n_vec_regs,16
 zmm_parts,1
 vpmaskmov_store_microcoded,1
+store_forward_latency,5
+store_forward_fail,13
+store_forward_window,48
+mlp_l1,3
+mlp_l2,3
+page_bytes,4096
+dtlb_l1_entries,64
+dtlb_l2_entries,1536
+dtlb_l2_penalty,7
+page_walk_cycles,30
+dtlb_mlp,3

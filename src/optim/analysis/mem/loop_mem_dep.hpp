@@ -51,11 +51,8 @@ inline MemDep LoopMemDep::query(const Access &a, const Access &b, u32 vf) {
     return MemDep::Dependent;
   }
   const i128 step = evo.expr(ea.b).cval_i();
-  if (step <= 0 || step < static_cast<i128>(a.size) || a.size != b.size) {
-    return MemDep::Dependent;
-  }
   if (evo.same_expr(ea.a, eb.a)) {
-    return MemDep::Independent;
+    return loop_access_dep(step, a.size, b.size, 0, vf);
   }
   // b - a at the same iteration, has to be a constant
   const auto minus_one = evo.mk_const(-1, evo.expr(ea.a).bw);
@@ -63,18 +60,7 @@ inline MemDep LoopMemDep::query(const Access &a, const Access &b, u32 vf) {
   if (!evo.is_const(diff)) {
     return MemDep::Dependent;
   }
-  const i128 d = evo.expr(diff).cval_i();
-  if (d == 0) {
-    return MemDep::Independent;
-  }
-  if (d % step != 0) {
-    // partial overlap of different iterations
-    return MemDep::Dependent;
-  }
-  const i128 dist = (d < 0 ? -d : d) / step;
-  // conflicting iterations at least vf apart never share a vector iteration
-  return dist >= static_cast<i128>(vf) ? MemDep::Independent
-                                       : MemDep::Dependent;
+  return loop_access_dep(step, a.size, b.size, evo.expr(diff).cval_i(), vf);
 }
 
 }  // namespace foptim::optim

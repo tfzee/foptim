@@ -365,6 +365,16 @@ struct LoopBlock {
   u32 mask_bits = 0;
 };
 
+// A conditional exit of the body that is not the latch. The vector loop tests
+// the exit condition of a whole chunk of iterations, when one lane leaves it
+// goes to the remainder loop at the start of the chunk, which takes the exit.
+struct EarlyExit {
+  // index into LoopData::blocks
+  u32 block = 0;
+  // successor slot of the terminator that leaves the loop
+  u32 slot = 0;
+};
+
 struct LoopData {
   TMap<fir::ValueR, u32> node_of;
   fir::BasicBlock header{fir::BasicBlock::invalid()};
@@ -372,6 +382,7 @@ struct LoopData {
   fir::BasicBlock latch{fir::BasicBlock::invalid()};
   // header first, latch last
   TVec<LoopBlock> blocks;
+  TVec<EarlyExit> early_exits;
   u32 mask_ops = 0;
   u32 back_edge = 0;
   u32 exit_edge = 0;
