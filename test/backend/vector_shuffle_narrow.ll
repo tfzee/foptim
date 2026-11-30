@@ -39,10 +39,8 @@ define <16 x i8> @interleave_i8x16(<16 x i8> %a, <16 x i8> %b) {
 define <8 x i16> @swap_pairs_i16x8(<8 x i16> %a) {
 ; CHECK: func swap_pairs_i16x8 ($2: i16x8, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $xmm0: i8x16 = $xmm0: i16x8
 ; CHECK-NEXT:    $xmm1: i8x16 = [const_legalizeVec_swap_pairs_i16x8_1]: i8x16
 ; CHECK-NEXT:    vpshufb($xmm0: i8x16, $xmm0: i8x16, $xmm1: i8x16, )
-; CHECK-NEXT:    $xmm0: i16x8 = $xmm0: i8x16
 ; CHECK-NEXT:    ret($xmm0: i16x8, )
   %r = shufflevector <8 x i16> %a, <8 x i16> poison, <8 x i32> <i32 1, i32 0, i32 3, i32 2, i32 5, i32 4, i32 7, i32 6>
   ret <8 x i16> %r
@@ -51,14 +49,11 @@ define <8 x i16> @swap_pairs_i16x8(<8 x i16> %a) {
 define <4 x i16> @pick_i16x4(<8 x i16> %a, <8 x i16> %b) {
 ; CHECK: func pick_i16x4 ($2: i16x8, $3: i16x8, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $xmm0: i8x16 = $xmm0: i16x8
 ; CHECK-NEXT:    $xmm2: i8x16 = [const_legalizeVec_pick_i16x4_3]: i8x16
 ; CHECK-NEXT:    vpshufb($xmm0: i8x16, $xmm0: i8x16, $xmm2: i8x16, )
-; CHECK-NEXT:    $xmm1: i8x16 = $xmm1: i16x8
 ; CHECK-NEXT:    $xmm2: i8x16 = [const_legalizeVec_pick_i16x4_2]: i8x16
 ; CHECK-NEXT:    vpshufb($xmm1: i8x16, $xmm1: i8x16, $xmm2: i8x16, )
 ; CHECK-NEXT:    vOr($xmm0: i8x16, $xmm0: i8x16, $xmm1: i8x16, )
-; CHECK-NEXT:    $xmm0: i16x8 = $xmm0: i8x16
 ; CHECK-NEXT:    $mm0: i16x4 = $xmm0: i16x8
 ; CHECK-NEXT:    ret($mm0: i16x4, )
   %r = shufflevector <8 x i16> %a, <8 x i16> %b, <4 x i32> <i32 7, i32 8, i32 0, i32 15>

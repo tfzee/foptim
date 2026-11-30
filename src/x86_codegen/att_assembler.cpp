@@ -66,7 +66,7 @@ bool assemble_att(std::string_view text, std::vector<u8> &out,
           llvm::StringRef(text.data(), text.size()), "inline asm"),
       llvm::SMLoc());
 
-  llvm::MCContext ctx(triple, mai.get(), mri.get(), sti.get(), &src_mgr, &opts);
+  llvm::MCContext ctx(triple, *mai, *mri, *sti, &src_mgr);
   std::unique_ptr<llvm::MCObjectFileInfo> mofi(
       target->createMCObjectFileInfo(ctx, false));
   ctx.setObjectFileInfo(mofi.get());
@@ -84,7 +84,7 @@ bool assemble_att(std::string_view text, std::vector<u8> &out,
   std::unique_ptr<llvm::MCAsmParser> parser(
       llvm::createMCAsmParser(src_mgr, ctx, *streamer, *mai));
   std::unique_ptr<llvm::MCTargetAsmParser> target_parser(
-      target->createMCAsmParser(*sti, *parser, *mii, opts));
+      target->createMCAsmParser(*sti, *parser, *mii));
   if (!target_parser) {
     err = "could not create the x86 asm parser";
     return false;

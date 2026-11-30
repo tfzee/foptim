@@ -853,6 +853,11 @@ class LLVMInstrinsicLowering final : public FunctionPass {
   bool lower_x86_vec(fir::Instr instr, fir::Function &func,
                      std::string_view name) {
     using Sub = fir::IntrinsicSubType;
+    // newer llvm upgrades the bmi pext intrinsics to the generic ones
+    if (name == "llvm.pext.i32" || name == "llvm.pext.i64") {
+      handle_x86_vec_intrinsic(instr, Sub::Pext);
+      return true;
+    }
     if (!name.starts_with("llvm.x86.")) {
       return false;
     }

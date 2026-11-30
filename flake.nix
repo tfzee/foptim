@@ -20,7 +20,7 @@
       '';
     });
   in {
-    llvmPackages_22 = prev.llvmPackages_22 // { clang = noFP prev.llvmPackages_22.clang; };
+    llvmPackages_23 = prev.llvmPackages_23 // { clang = noFP prev.llvmPackages_23.clang; };
   })
           ];
           pkgs = import nixpkgs {
@@ -28,10 +28,10 @@
           };
           nativeBuildInputs = with pkgs; [
             # IMPORTANT CLANG TOOLS AT START
-            llvmPackages_22.clang-tools
+            llvmPackages_23.clang-tools
 
             #depend
-            llvmPackages_22.libllvm
+            llvmPackages_23.libllvm
             argparse
             fmt
             unordered_dense
@@ -42,7 +42,7 @@
             cmake
             ninja
             mold
-            llvmPackages_22.clang
+            llvmPackages_23.clang
             gtest
             lit
 

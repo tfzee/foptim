@@ -178,12 +178,12 @@ void collect_leaves(llvm::Type *ty, u64 base, foptim::fir::Context &ctx,
     auto stride =
         layout.getTypeAllocSize(arr->getElementType()).getFixedValue();
     for (u64 i = 0; i < arr->getNumElements(); i++) {
-      collect_leaves(arr->getElementType(), base + i * stride, ctx, module,
+      collect_leaves(arr->getElementType(), base + (i * stride), ctx, module,
                      out);
     }
     return;
   }
-  out.push_back({convert_type(ty, ctx, module), base});
+  out.push_back({.ty = convert_type(ty, ctx, module), .offset = base});
 }
 
 u32 count_leaves(const llvm::Type *ty) {
@@ -246,7 +246,7 @@ constexpr foptim::fir::Ordering convert_ordering(
 }
 
 // long double is f64 in FIR, so its libm calls must use the double versions
-static const char *double_libm_name(const llvm::Function &func) {
+const char *double_libm_name(const llvm::Function &func) {
   if (!func.empty()) {
     return nullptr;
   }
@@ -267,8 +267,8 @@ static const char *double_libm_name(const llvm::Function &func) {
 }
 
 // signature of the C library function on x86-64 (size_t is i64)
-static bool libfunc_shape_matches(foptim::fir::LibFunc f,
-                                  const llvm::FunctionType &fty) {
+bool libfunc_shape_matches(foptim::fir::LibFunc f,
+                           const llvm::FunctionType &fty) {
   auto &lctx = fty.getContext();
   auto *ptr = llvm::PointerType::getUnqual(lctx);
   auto *i32 = llvm::Type::getInt32Ty(lctx);
@@ -320,8 +320,8 @@ static bool libfunc_shape_matches(foptim::fir::LibFunc f,
 }
 
 // name and shape of a C library function, if cstdlib is assumed or builtin
-static foptim::fir::LibFunc detect_libfunc(const llvm::Function &func,
-                                           bool assume_cstdlib) {
+foptim::fir::LibFunc detect_libfunc(const llvm::Function &func,
+                                    bool assume_cstdlib) {
   if (!func.empty() || func.hasFnAttribute(llvm::Attribute::NoBuiltin)) {
     return foptim::fir::LibFunc::None;
   }
@@ -344,7 +344,7 @@ static foptim::fir::LibFunc detect_libfunc(const llvm::Function &func,
 
 // long double is f64 in FIR, so the f80 overloads of llvm intrinsics are the
 // f64 ones
-static std::string double_intrinsic_name(const llvm::Function &func) {
+std::string double_intrinsic_name(const llvm::Function &func) {
   std::string name = func.getName().str();
   if (!func.empty() || !name.starts_with("llvm.")) {
     return name;
@@ -365,7 +365,7 @@ static std::string double_intrinsic_name(const llvm::Function &func) {
   return name;
 }
 
-static std::string fir_function_name(const llvm::Function &func) {
+std::string fir_function_name(const llvm::Function &func) {
   if (const char *mapped = double_libm_name(func)) {
     return mapped;
   }
@@ -390,6 +390,24 @@ inline foptim::fir::ValueR convert_instr_arg(const llvm::Value *value,
     return valueToValue.at(value);
   }
 
+  // an int or float constant of vector type is a splat
+  if (llvm::isa<llvm::ConstantInt>(value) ||
+      llvm::isa<llvm::ConstantFP>(value)) {
+    if (const auto *vec_ty =
+            llvm::dyn_cast<llvm::FixedVectorType>(value->getType())) {
+      auto *elem = llvm::cast<llvm::Constant>(value)->getSplatValue();
+      auto scalar =
+          convert_instr_arg(elem, fctx, ffunc, builder, valueToValue, mod, b2b);
+      foptim::IRVec<foptim::fir::ConstantValueR> vals;
+      for (size_t i = 0; i < vec_ty->getNumElements(); i++) {
+        vals.push_back(scalar.as_constant());
+      }
+      auto elem_ty = convert_type(vec_ty->getElementType(), fctx, mod);
+      return foptim::fir::ValueR(fctx->get_constant_value(
+          std::move(vals),
+          fctx->get_vec_type(elem_ty, vec_ty->getNumElements())));
+    }
+  }
   if (const auto *int_constant =
           llvm::dyn_cast_or_null<llvm::ConstantInt>(value)) {
     return foptim::fir::ValueR(
@@ -730,7 +748,7 @@ foptim::fir::ValueR emit_call(const llvm::CallBase *call,
       builder.build_call(function_ptr, func_type_foptim,
                          std::span<const foptim::fir::TypeR>{rets}, args);
   if (count_leaves(ret_type) != 0) {
-    for (foptim::u8 i = 0; i < rets.size(); i++) {
+    for (foptim::u32 i = 0; i < rets.size(); i++) {
       leaves.push_back(instr.result(i));
     }
   }
@@ -758,7 +776,7 @@ void push_call_arg(const llvm::Value *arg,
 // extended before they are multiplied and added to the pointer
 // what an alias finally points at, through alias chains (a D1 destructor alias
 // of a D2 alias of the base class destructor)
-static const llvm::Constant *resolve_alias_chain(const llvm::GlobalAlias *a) {
+const llvm::Constant *resolve_alias_chain(const llvm::GlobalAlias *a) {
   const llvm::Constant *c = a->getAliasee();
   while (const auto *next = llvm::dyn_cast<llvm::GlobalAlias>(c)) {
     c = next->getAliasee();
@@ -766,12 +784,12 @@ static const llvm::Constant *resolve_alias_chain(const llvm::GlobalAlias *a) {
   return c;
 }
 
-static foptim::fir::ValueR convert_gep_index(const llvm::Value *index,
-                                             foptim::fir::Context &fctx,
-                                             foptim::fir::FunctionR ffunc,
-                                             foptim::fir::Builder &builder,
-                                             V2VMap &valueToValue,
-                                             llvm::Module &mod, B2BMap &b2b) {
+foptim::fir::ValueR convert_gep_index(const llvm::Value *index,
+                                      foptim::fir::Context &fctx,
+                                      foptim::fir::FunctionR ffunc,
+                                      foptim::fir::Builder &builder,
+                                      V2VMap &valueToValue, llvm::Module &mod,
+                                      B2BMap &b2b) {
   auto *int_ty = llvm::dyn_cast<llvm::IntegerType>(index->getType());
   if (int_ty == nullptr || int_ty->getBitWidth() >= 64) {
     return convert_instr_arg(index, fctx, ffunc, builder, valueToValue, mod,
@@ -909,12 +927,12 @@ void convert_gep(const llvm::Instruction *any_instr,
   valueToValue.insert({any_instr, result_value});
 }
 
-void convert_branch(const llvm::BranchInst *branch_instr,
+void convert_branch(const llvm::Instruction *branch_instr,
                     foptim::fir::Context &fctx, foptim::fir::FunctionR ffunc,
                     foptim::fir::Builder &builder, V2VMap &valueToValue,
                     llvm::Module &mod, B2BMap &b2b) {
-  if (!branch_instr->isConditional()) {
-    auto target = b2b.at(branch_instr->getSuccessor(0));
+  if (const auto *c = llvm::dyn_cast<llvm::UncondBrInst>(branch_instr)) {
+    auto target = b2b.at(c->getSuccessor(0));
     builder.build_branch(target);
     return;
   }
@@ -994,7 +1012,7 @@ void convert_call(const llvm::Instruction *any_instr,
     }
     if (ret_type->isAggregateType()) {
       foptim::TVec<foptim::fir::ValueR> leaves;
-      for (foptim::u8 i = 0; i < rets.size(); i++) {
+      for (foptim::u32 i = 0; i < rets.size(); i++) {
         leaves.push_back(instr.result(i));
       }
       valueToValue.insert_agg(any_instr, std::move(leaves));
@@ -1073,7 +1091,8 @@ void convert_call(const llvm::Instruction *any_instr,
           convert_instr_arg(call_instr->getOperand(1), fctx, ffunc, builder,
                             valueToValue, mod, b2b),
           convert_instr_arg(call_instr->getOperand(2), fctx, ffunc, builder,
-                            valueToValue, mod, b2b)};
+                            valueToValue, mod, b2b),
+      };
       auto ptr_ty = fctx->get_ptr_type();
       auto i32 = fctx->get_int_type(32);
       auto old = builder.build_load(ptr_ty, out, false, false);
@@ -1205,7 +1224,7 @@ void convert_landingpad(const llvm::Instruction *any_instr,
   collect_leaves(instr->getType(), 0, fctx, mod, info);
   foptim::TVec<foptim::fir::ValueR> leaves;
   for (const auto &leaf : info) {
-    leaves.push_back(foptim::fir::ValueR{fctx->get_poisson_value(leaf.ty)});
+    leaves.emplace_back(fctx->get_poisson_value(leaf.ty));
   }
   valueToValue.insert_agg(any_instr, std::move(leaves));
 }
@@ -1504,8 +1523,9 @@ void convert(llvm::Instruction *any_instr, foptim::fir::Context &fctx,
                    b2b);
     return;
   }
-  if (const auto *instr = llvm::dyn_cast_or_null<llvm::BranchInst>(any_instr)) {
-    convert_branch(instr, fctx, ffunc, builder, valueToValue, mod, b2b);
+  if (llvm::isa<llvm::CondBrInst>(any_instr) ||
+      llvm::isa<llvm::UncondBrInst>(any_instr)) {
+    convert_branch(any_instr, fctx, ffunc, builder, valueToValue, mod, b2b);
     return;
   }
   if (auto *instr = llvm::dyn_cast_or_null<llvm::SwitchInst>(any_instr)) {
@@ -1631,9 +1651,12 @@ void convert(llvm::Instruction *any_instr, foptim::fir::Context &fctx,
       case llvm::AtomicRMWInst::UDecWrap:
       case llvm::AtomicRMWInst::USubCond:
       case llvm::AtomicRMWInst::USubSat:
+      case llvm::AtomicRMWInst::FMaximumNum:
+      case llvm::AtomicRMWInst::FMinimumNum:
       case llvm::AtomicRMWInst::BAD_BINOP:
         llvm::errs() << *instr << "\n";
         TODO("IMPL operand for AtomicRMW");
+        break;
         break;
     }
     foptim::fir::Ordering ordering = convert_ordering(instr->getOrdering());
@@ -1963,7 +1986,7 @@ void convert(llvm::Instruction *any_instr, foptim::fir::Context &fctx,
       for (const auto &leaf : info) {
         auto arg =
             curr_bb.add_arg(fctx->storage.insert_bb_arg(curr_bb, leaf.ty));
-        leaves.push_back(foptim::fir::ValueR{arg});
+        leaves.emplace_back(arg);
       }
       valueToValue.insert_agg(any_instr, std::move(leaves));
       return;
@@ -2017,7 +2040,8 @@ void convert(llvm::Instruction *any_instr, foptim::fir::Context &fctx,
       foptim::fir::ValueR res;
       for (u32 lane = 0; lane < lanes; lane++) {
         foptim::fir::ValueR lane_idx[1] = {
-            foptim::fir::ValueR(fctx->get_constant_int(lane, 32))};
+            foptim::fir::ValueR(fctx->get_constant_int(lane, 32)),
+        };
         auto elem = builder.build_extract_element(val, lane_idx, fir_out_type);
         if (lane == 0) {
           res = elem;
@@ -2076,7 +2100,8 @@ void convert(llvm::Instruction *any_instr, foptim::fir::Context &fctx,
       auto res = stru;
       for (u32 lane = 0; lane < lanes; lane++) {
         foptim::fir::ValueR lane_idx[1] = {
-            foptim::fir::ValueR(fctx->get_constant_int(lane, 32))};
+            foptim::fir::ValueR(fctx->get_constant_int(lane, 32)),
+        };
         auto old_elem =
             builder.build_extract_element(stru, lane_idx, elem_type);
         auto is_lane = builder.build_int_cmp(
@@ -2102,9 +2127,9 @@ void convert(llvm::Instruction *any_instr, foptim::fir::Context &fctx,
   std::abort();
 }
 
-static foptim::fir::TypeR convert_decl_type(llvm::Function &func,
-                                            foptim::fir::Context &fctx,
-                                            llvm::Module &mod) {
+foptim::fir::TypeR convert_decl_type(llvm::Function &func,
+                                     foptim::fir::Context &fctx,
+                                     llvm::Module &mod) {
   const auto attrs = func.getAttributes();
   return convert_func_type(func.getFunctionType(), &attrs, nullptr, fctx, mod);
 }
@@ -2306,7 +2331,8 @@ void convert(llvm::Function &func, foptim::fir::Context &fctx,
 
   foptim::TSet<llvm::BasicBlock *> visited_bbs;
   std::deque<std::pair<llvm::BasicBlock *, foptim::fir::BasicBlock>> worklist{
-      {&entry_bb, ffunc->get_entry()}};
+      {&entry_bb, ffunc->get_entry()},
+  };
 
   B2BMap b2b{};
   auto fentry_bb = ffunc->get_entry();
@@ -2318,7 +2344,7 @@ void convert(llvm::Function &func, foptim::fir::Context &fctx,
     if (larg->getType()->isAggregateType()) {
       foptim::TVec<foptim::fir::ValueR> leaves;
       for (u32 i = 0; i < count_leaves(larg->getType()); i++) {
-        leaves.push_back(foptim::fir::ValueR(fentry_bb->args[fir_arg_idx++]));
+        leaves.emplace_back(fentry_bb->args[fir_arg_idx++]);
       }
       valueToValue.insert_agg(larg, std::move(leaves));
       continue;
@@ -2521,7 +2547,7 @@ void convert_constant_init(const uint8_t *output, const llvm::Constant *val,
   if (const auto *d = llvm::dyn_cast_or_null<llvm::GlobalVariable>(val)) {
     size_t reloc_off = output - glob->init_value;
     foptim::fir::ConstantValueR reloc_ref = valueToValue.at(d).as_constant();
-    glob->reloc_info.push_back({reloc_off, reloc_ref});
+    glob->reloc_info.push_back({.insert_offset = reloc_off, .ref = reloc_ref});
     return;
   }
   if (const auto *d = llvm::dyn_cast_or_null<llvm::ConstantExpr>(val)) {
@@ -2608,7 +2634,11 @@ void convert_constant_init(const uint8_t *output, const llvm::Constant *val,
         } else {
           TODO("impl");
         }
-        glob->reloc_info.push_back({reloc_off, reloc_ref, stru_off});
+        glob->reloc_info.push_back({
+            .insert_offset = reloc_off,
+            .ref = reloc_ref,
+            .reloc_offset = stru_off,
+        });
         return;
       } else {
         ASSERT(gep->getNumIndices() == 1);
@@ -2629,7 +2659,8 @@ void convert_constant_init(const uint8_t *output, const llvm::Constant *val,
           } else {
             off_val = value.getZExtValue();
           }
-          ASSERT(off_val > 0 && off_val < std::numeric_limits<u64>::max());
+          ASSERT(off_val > 0 &&
+                 static_cast<u64>(off_val) < std::numeric_limits<u64>::max());
 
           size_t reloc_off = output - glob->init_value;
           foptim::fir::ConstantValueR reloc_ref = foptim::fir::ConstantValueR{
@@ -2650,8 +2681,11 @@ void convert_constant_init(const uint8_t *output, const llvm::Constant *val,
           } else {
             TODO("impl");
           }
-          glob->reloc_info.push_back(
-              {reloc_off, reloc_ref, static_cast<u64>(off_val)});
+          glob->reloc_info.push_back({
+              .insert_offset = reloc_off,
+              .ref = reloc_ref,
+              .reloc_offset = static_cast<u64>(off_val),
+          });
           return;
         }
       }
@@ -2672,7 +2706,7 @@ void convert_constant_init(const uint8_t *output, const llvm::Constant *val,
     // llvm::errs() << "getting func" << (int)valueToValue.contains(d) << " "
     //              << d->getName() << "\n";
     foptim::fir::ConstantValueR reloc_ref = valueToValue.at(d).as_constant();
-    glob->reloc_info.push_back({reloc_off, reloc_ref});
+    glob->reloc_info.push_back({.insert_offset = reloc_off, .ref = reloc_ref});
     return;
   }
   if (const auto *d = llvm::dyn_cast_or_null<llvm::GlobalAlias>(val)) {
@@ -2682,8 +2716,10 @@ void convert_constant_init(const uint8_t *output, const llvm::Constant *val,
     if (llvm::isa<llvm::GlobalObject>(target) &&
         valueToValue.contains(target)) {
       size_t reloc_off = output - glob->init_value;
-      glob->reloc_info.push_back(
-          {reloc_off, valueToValue.at(target).as_constant()});
+      glob->reloc_info.push_back({
+          .insert_offset = reloc_off,
+          .ref = valueToValue.at(target).as_constant(),
+      });
       return;
     }
     llvm::errs() << "TODO: handle global init\n";

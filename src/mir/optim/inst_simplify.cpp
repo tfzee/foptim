@@ -19,6 +19,14 @@ bool simplify(MInstr &instr, FVec<MInstr> &instrs, size_t instr_id) {
     return false;
   }
   if (instr.is(GBaseSubtype::mov) || instr.is(GConvSubtype::mov_zx)) {
+    // a bitcast between vector types of one size in the same register
+    if (instr.is(GBaseSubtype::mov) && instr.args[0].isReg() &&
+        instr.args[1].isReg() && instr.args[0].reg.is_vec_reg() &&
+        instr.args[0].reg == instr.args[1].reg &&
+        get_size(instr.args[0].ty) == get_size(instr.args[1].ty)) {
+      instrs.erase(instrs.begin() + static_cast<i64>(instr_id));
+      return true;
+    }
     if (instr.args[0] == instr.args[1]) {
       instrs.erase(instrs.begin() + static_cast<i64>(instr_id));
       return true;

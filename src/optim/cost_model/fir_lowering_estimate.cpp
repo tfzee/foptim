@@ -244,7 +244,11 @@ void estimate_lowering(fir::Instr instr, const CostCtx &ctx, LoweredOps &out) {
           out.push_back({X86OpClass::TZCNT, 1.0});
           return;
         case fir::IntrinsicSubType::Bswap:
-          out.push_back({X86OpClass::BSWAP, 1.0});
+          // a vector one is a pshufb
+          out.push_back({instr->result_type_0()->is_vec()
+                             ? X86OpClass::VEC_SHUFFLE
+                             : X86OpClass::BSWAP,
+                         1.0});
           return;
         case fir::IntrinsicSubType::FMin:
         case fir::IntrinsicSubType::FMax:

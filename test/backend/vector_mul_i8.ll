@@ -5,8 +5,6 @@
 define <32 x i8> @mul_v32i8(<32 x i8> %a, <32 x i8> %b) {
 ; CHECK: func mul_v32i8 ($2: i8x32, $3: i8x32, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $ymm0: i16x16 = $ymm0: i8x32
-; CHECK-NEXT:    $ymm1: i16x16 = $ymm1: i8x32
 ; CHECK-NEXT:    $ymm2: i16x16 = $ymm0: i16x16 * $ymm1: i16x16
 ; CHECK-NEXT:    vAnd($ymm2: i16x16, $ymm2: i16x16, [const_legalizeVec_mul_v32i8_4]: i16x16, )
 ; CHECK-NEXT:    psrl($ymm0: i16x16, $ymm0: i16x16, 8: i8, )
@@ -14,7 +12,6 @@ define <32 x i8> @mul_v32i8(<32 x i8> %a, <32 x i8> %b) {
 ; CHECK-NEXT:    $ymm0: i16x16 = $ymm0: i16x16 * $ymm1: i16x16
 ; CHECK-NEXT:    psll($ymm0: i16x16, $ymm0: i16x16, 8: i8, )
 ; CHECK-NEXT:    vOr($ymm0: i16x16, $ymm2: i16x16, $ymm0: i16x16, )
-; CHECK-NEXT:    $ymm0: i8x32 = $ymm0: i16x16
 ; CHECK-NEXT:    ret($ymm0: i8x32, )
   %r = mul <32 x i8> %a, %b
   ret <32 x i8> %r
@@ -22,8 +19,6 @@ define <32 x i8> @mul_v32i8(<32 x i8> %a, <32 x i8> %b) {
 define <16 x i8> @mul_v16i8(<16 x i8> %a, <16 x i8> %b) {
 ; CHECK: func mul_v16i8 ($2: i8x16, $3: i8x16, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $xmm0: i16x8 = $xmm0: i8x16
-; CHECK-NEXT:    $xmm1: i16x8 = $xmm1: i8x16
 ; CHECK-NEXT:    $xmm2: i16x8 = $xmm0: i16x8 * $xmm1: i16x8
 ; CHECK-NEXT:    vAnd($xmm2: i16x8, $xmm2: i16x8, [const_legalizeVec_mul_v16i8_4]: i16x8, )
 ; CHECK-NEXT:    psrl($xmm0: i16x8, $xmm0: i16x8, 8: i8, )
@@ -31,7 +26,6 @@ define <16 x i8> @mul_v16i8(<16 x i8> %a, <16 x i8> %b) {
 ; CHECK-NEXT:    $xmm0: i16x8 = $xmm0: i16x8 * $xmm1: i16x8
 ; CHECK-NEXT:    psll($xmm0: i16x8, $xmm0: i16x8, 8: i8, )
 ; CHECK-NEXT:    vOr($xmm0: i16x8, $xmm2: i16x8, $xmm0: i16x8, )
-; CHECK-NEXT:    $xmm0: i8x16 = $xmm0: i16x8
 ; CHECK-NEXT:    ret($xmm0: i8x16, )
   %r = mul <16 x i8> %a, %b
   ret <16 x i8> %r

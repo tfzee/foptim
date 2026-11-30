@@ -555,8 +555,52 @@ class LegalizeVecs final : public FunctionPass {
     return true;
   }
 
+  // a byte swap of the lanes of a 128 or 256 bit vector is one pshufb, the
+  // control reverses the bytes inside every lane
+  bool legalize_vec_bswap(fir::Context &ctx, fir::Instr instr,
+                          TVec<fir::Instr> &worklist) {
+    if (!instr->is(fir::IntrinsicSubType::Bswap) ||
+        !instr->result_type()->is_vec()) {
+      return false;
+    }
+    const auto vec_ty = instr->result_type()->as_vec();
+    if (vec_ty.type != fir::VectorType::SubType::Integer ||
+        vec_ty.bitwidth < 16 || vec_ty.bitwidth > 64) {
+      return false;
+    }
+    const u32 lane_bytes = vec_ty.bitwidth / 8;
+    const u32 bytes = vec_ty.member_number * lane_bytes;
+    if (bytes != 16 && bytes != 32) {
+      return false;
+    }
+    fir::Builder b{instr};
+    const auto byte_ty = ctx->get_vec_type(fir::VectorType::SubType::Integer, 8,
+                                           static_cast<u16>(bytes));
+    IRVec<fir::ConstantValueR> members;
+    for (u32 pos = 0; pos < bytes; pos++) {
+      const u32 lane_start = pos / lane_bytes * lane_bytes;
+      members.push_back(ctx->get_constant_int(
+          lane_bytes - 1 - (pos - lane_start) + (lane_start % 16), 8));
+    }
+    auto ctrl_vec =
+        fir::ValueR{ctx->get_constant_value(std::move(members), byte_ty)};
+    auto src = b.build_conversion_op(instr->args[0], byte_ty,
+                                     fir::ConversionSubType::BitCast);
+    auto shuf = b.build_vector_op(src, ctrl_vec, byte_ty,
+                                  fir::VectorISubType::ByteShuffle);
+    auto res = b.build_conversion_op(shuf, instr->result_type(),
+                                     fir::ConversionSubType::BitCast);
+    push_all_uses(worklist, instr);
+    instr->replace_all_uses(res);
+    instr.destroy();
+    return true;
+  }
+
   bool legalize(fir::Context &ctx, fir::Instr instr, TVec<fir::Instr> &worklist,
                 FloatPool &pool) {
+    if (legalize_vec_bswap(ctx, instr, worklist)) {
+      return true;
+    }
     if (legalize_byte_shift(ctx, instr, worklist)) {
       return true;
     }

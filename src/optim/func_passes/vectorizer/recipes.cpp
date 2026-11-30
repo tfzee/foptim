@@ -832,6 +832,12 @@ bool intrin_match_loop(LoopCtx &c, fir::Instr i, PlanNode &n) {
     case fir::IntrinsicSubType::FAbs:
       n_operands = ty->is_float() ? 1 : 0;
       break;
+    case fir::IntrinsicSubType::Bswap:
+      n_operands = ty->is_int() && ty->get_bitwidth() >= 16 &&
+                           ty->get_bitwidth() <= 64
+                       ? 1
+                       : 0;
+      break;
     case fir::IntrinsicSubType::UMin:
     case fir::IntrinsicSubType::UMax:
     case fir::IntrinsicSubType::SMin:
@@ -871,9 +877,15 @@ bool intrin_match_loop(LoopCtx &c, fir::Instr i, PlanNode &n) {
   }
   return true;
 }
-bool intrin_legal(const PlanNode &n, LaneSpace /*space*/, u32 /*vf*/,
+bool intrin_legal(const PlanNode &n, LaneSpace /*space*/, u32 vf,
                   const Features &features) {
   switch (static_cast<fir::IntrinsicSubType>(n.sub)) {
+    case fir::IntrinsicSubType::Bswap: {
+      // one vpshufb, which needs a whole xmm or ymm of lanes
+      const u32 bits = n.type->get_bitwidth() * vf;
+      return n.type->is_int() && n.type->get_bitwidth() >= 16 &&
+             n.type->get_bitwidth() <= 64 && (bits == 128 || bits == 256);
+    }
     case fir::IntrinsicSubType::INVALID:
     case fir::IntrinsicSubType::VA_start:
     case fir::IntrinsicSubType::VA_end:
@@ -885,7 +897,6 @@ bool intrin_legal(const PlanNode &n, LaneSpace /*space*/, u32 /*vf*/,
     case fir::IntrinsicSubType::Gather:
     case fir::IntrinsicSubType::MaskedLoad:
     case fir::IntrinsicSubType::MaskedStore:
-    case fir::IntrinsicSubType::Bswap:
     case fir::IntrinsicSubType::InlineAsm:
     case fir::IntrinsicSubType::InlineAsmPure:
     case fir::IntrinsicSubType::TlsAddress:
@@ -1628,6 +1639,8 @@ fir::ValueR emit_node(fir::Context &ctx, fir::Builder &bb, const PlanNode &n,
           return bb.build_intrinsic(ops[0], fir::IntrinsicSubType::FCeil);
         case fir::IntrinsicSubType::FFloor:
           return bb.build_intrinsic(ops[0], fir::IntrinsicSubType::FFloor);
+        case fir::IntrinsicSubType::Bswap:
+          return bb.build_intrinsic(ops[0], fir::IntrinsicSubType::Bswap);
         case fir::IntrinsicSubType::Abs:
           return bb.build_abs(ops[0]);
         case fir::IntrinsicSubType::FAbs:

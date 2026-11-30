@@ -34,9 +34,7 @@ define <8 x i16> @ashr_v8i16(<8 x i16> %a) {
 define <16 x i8> @shl_v16i8(<16 x i8> %a) {
 ; CHECK: func shl_v16i8 ($2: i8x16, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $xmm0: i16x8 = $xmm0: i8x16
 ; CHECK-NEXT:    psll($xmm0: i16x8, $xmm0: i16x8, 3: i8, )
-; CHECK-NEXT:    $xmm0: i8x16 = $xmm0: i16x8
 ; CHECK-NEXT:    vAnd($xmm0: i8x16, $xmm0: i8x16, [const_legalizeVec_shl_v16i8_1]: i8x16, )
 ; CHECK-NEXT:    ret($xmm0: i8x16, )
   %r = shl <16 x i8> %a, <i8 3, i8 3, i8 3, i8 3, i8 3, i8 3, i8 3, i8 3, i8 3, i8 3, i8 3, i8 3, i8 3, i8 3, i8 3, i8 3>
@@ -46,9 +44,7 @@ define <16 x i8> @shl_v16i8(<16 x i8> %a) {
 define <32 x i8> @lshr_v32i8(<32 x i8> %a) {
 ; CHECK: func lshr_v32i8 ($2: i8x32, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $ymm0: i16x16 = $ymm0: i8x32
 ; CHECK-NEXT:    psrl($ymm0: i16x16, $ymm0: i16x16, 5: i8, )
-; CHECK-NEXT:    $ymm0: i8x32 = $ymm0: i16x16
 ; CHECK-NEXT:    vAnd($ymm0: i8x32, $ymm0: i8x32, [const_legalizeVec_lshr_v32i8_1]: i8x32, )
 ; CHECK-NEXT:    ret($ymm0: i8x32, )
   %r = lshr <32 x i8> %a, <i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5, i8 5>
@@ -58,9 +54,7 @@ define <32 x i8> @lshr_v32i8(<32 x i8> %a) {
 define <16 x i8> @ashr_v16i8(<16 x i8> %a) {
 ; CHECK: func ashr_v16i8 ($2: i8x16, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $xmm0: i16x8 = $xmm0: i8x16
 ; CHECK-NEXT:    psrl($xmm0: i16x8, $xmm0: i16x8, 2: i8, )
-; CHECK-NEXT:    $xmm0: i8x16 = $xmm0: i16x8
 ; CHECK-NEXT:    vAnd($xmm0: i8x16, $xmm0: i8x16, [const_legalizeVec_ashr_v16i8_5]: i8x16, )
 ; CHECK-NEXT:    $xmm0: i8x16 = $xmm0: i8x16 ^ [const_legalizeVec_ashr_v16i8_4]: i8x16
 ; CHECK-NEXT:    $xmm0: i8x16 = $xmm0: i8x16 - [const_legalizeVec_ashr_v16i8_3]: i8x16
