@@ -464,7 +464,9 @@ StackOffsetResult get_stack_offset(u64 &offset, fir::ValueR ptr,
       // tracked
       return StackOffsetResult::UnknownLocal;
     }
-    if (ptr_instr->is(fir::InstrType::LoadInstr)) {
+    // the old value of an atomic is loaded from memory like any other load
+    if (ptr_instr->is(fir::InstrType::LoadInstr) ||
+        ptr_instr->is(fir::InstrType::AtomicRMW)) {
       // TODO what if what we load comes from args for example it cant contain a
       // local one
       return StackOffsetResult::UnknownLocal;

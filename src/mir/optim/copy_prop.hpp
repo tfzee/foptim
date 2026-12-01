@@ -86,7 +86,7 @@ class CopyPropagation : public FunctionPass {
                   target_instr.args[arg_id].type ==
                           MArgument::ArgumentType::VReg
                       ? target_instr.args[arg_id].ty == output_arg.ty
-                      : true;
+                      : output_arg.ty == Type::Int64;
               if (same_ty && target_instr.args[arg_id].reg == output_arg.reg) {
                 target_instr.args[arg_id].reg = input_arg.reg;
                 modified = true;

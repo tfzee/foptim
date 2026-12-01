@@ -135,7 +135,23 @@ void HoistRemat::apply(MFunc &func, const conf::CompConf & /*config*/) {
         outside.push_back(p);
       }
     }
-    if (outside.empty()) {
+    if (outside.empty() || loop.header == 0) {
+      continue;
+    }
+    // the preheader only dominates a natural loop: a block that can be entered
+    // from outside without passing the header (the entry block inside a loop,
+    // irreducible control flow) would read the hoisted value undefined
+    bool natural = true;
+    for (auto b : loop.blocks) {
+      if (b == loop.header) {
+        continue;
+      }
+      natural &= b != 0;
+      for (auto p : cfg.bbrs[b].pred) {
+        natural &= in_loop[p] != 0;
+      }
+    }
+    if (!natural) {
       continue;
     }
     u32 pre = outside[0];

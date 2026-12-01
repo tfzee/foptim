@@ -10,6 +10,8 @@ namespace foptim::fmir {
 class LifetimeShortening : public FunctionPass {
   void apply(MBB &bb) {
     TMap<VReg, VReg> mappings;
+    // width of the copy, a wider read of the source has bits the copy lacks
+    TMap<VReg, Type> copy_ty;
     TVec<ArgData> temp;
 
     for (auto &instr : bb.instrs) {
@@ -29,6 +31,7 @@ class LifetimeShortening : public FunctionPass {
                 instr.args[0] != instr.args[1] &&
                 instr.args[0].ty == instr.args[1].ty) {
               mappings[instr.args[1].reg] = instr.args[0].reg;
+              copy_ty[instr.args[1].reg] = instr.args[0].ty;
             }
             continue;
           case GBaseSubtype::call:
@@ -111,7 +114,9 @@ class LifetimeShortening : public FunctionPass {
               break;
             case MArgument::ArgumentType::VReg:
               if (mappings.contains(read.reg) &&
-                  !instr.args[id].reg.is_concrete()) {
+                  !instr.args[id].reg.is_concrete() &&
+                  get_size(instr.args[id].ty) <=
+                      get_size(copy_ty.at(read.reg))) {
                 instr.args[id] =
                     MArgument{mappings.at(read.reg), instr.args[id].ty};
               }
