@@ -108,7 +108,11 @@ std::optional<i64> can_whole_function_vectorize(fir::Function &func, u64 lanes,
               if (!has_vector_popcnt) {
                 return {};
               }
-              TODO("wfvector cost of a vector popcnt");
+              if (instr->args[0].get_type()->get_bitwidth() < 32) {
+                return {};
+              }
+              cost -= static_cast<i64>(lanes);
+              break;
             case fir::IntrinsicSubType::Bswap:
             case fir::IntrinsicSubType::Fma:
             case fir::IntrinsicSubType::Clmul:

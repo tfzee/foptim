@@ -103,8 +103,8 @@ MArgument setup_callargPosMem(fir::ValueR arg, MatchResult &res,
       if (off == static_cast<i64>(static_cast<i32>(off))) {
         auto base = valueToArg(add->args[0], res.result, data.alloc);
         if (base.isReg() && base.reg.size() == 8) {
-          auto tmp = MArgument(data.alloc.get_new_register(Type::Int64),
-                               Type::Int64);
+          auto tmp =
+              MArgument(data.alloc.get_new_register(Type::Int64), Type::Int64);
           res.result.emplace_back(X86Subtype::lea, tmp,
                                   MArgument::MemOB(off, base.reg, Type::Int64));
           return tmp;
@@ -583,11 +583,7 @@ MArgument valueToArgPtrSmart(fir::ValueR val, Type type_id, TVec<MInstr> &res,
               break;
           }
           // does order matter here ?
-          if (arg1.isReg() && off.isLabel()) {
-            return MArgument::MemLIS(off.label,
-                                     ensure_size(arg1.reg, Type::Int64),
-                                     log_scale, type_id);
-          } else if (arg1.isReg() && off.isReg()) {
+          if (arg1.isReg() && off.isReg()) {
             return MArgument::MemBIS(off.reg,
                                      ensure_size(arg1.reg, Type::Int64),
                                      log_scale, type_id);

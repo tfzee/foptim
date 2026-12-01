@@ -782,7 +782,8 @@ size_t emit_gjmp(ZydisEncoderRequest &req, const fmir::MInstr &instr,
     case fmir::GJumpSubtype::icmp_sge:
     case fmir::GJumpSubtype::icmp_sle: {
       for (auto i = 0; i < req.operand_count; i++) {
-        emit_operand(instr.args[i], req.operands[i], reloc_map, out_buff, i);
+        emit_operand(instr.args[i], req.operands[i], reloc_map, out_buff,
+                     i == 0 ? 0 : i - 1);
       }
       auto targ = req.operands[0];
       auto a = req.operands[1];
@@ -2672,13 +2673,16 @@ size_t emit_x86(ZydisEncoderRequest &req, const fmir::MInstr &instr,
       for (auto i = 0; i < req.operand_count; i++) {
         emit_operand(instr.args[i], req.operands[i], reloc_map, out_buff, i);
       }
+      // the 128 bit forms only take a ymm source
+      const bool from_zmm = get_size(instr.args[1].ty) == 64;
       if (instr.args[0].is_int()) {
-        req.mnemonic = ZYDIS_MNEMONIC_VEXTRACTI128;
+        req.mnemonic = from_zmm ? ZYDIS_MNEMONIC_VEXTRACTI32X4
+                                : ZYDIS_MNEMONIC_VEXTRACTI128;
       } else {
-        req.mnemonic = ZYDIS_MNEMONIC_VEXTRACTF128;
+        req.mnemonic = from_zmm ? ZYDIS_MNEMONIC_VEXTRACTF32X4
+                                : ZYDIS_MNEMONIC_VEXTRACTF128;
       }
-      ZY_ASS_REQ(ZydisEncoderEncodeInstruction(&req, out_buff, &length), req);
-      return length;
+      return emit(out_buff, 0, &req);
     }
     case fmir::X86Subtype::vextractf64x4: {
       for (auto i = 0; i < req.operand_count; i++) {
@@ -2695,11 +2699,23 @@ size_t emit_x86(ZydisEncoderRequest &req, const fmir::MInstr &instr,
       return emit(out_buff, 0, &req);
     }
     case fmir::X86Subtype::vpcmpeq: {
+      if (get_size(instr.args[0].ty) == 64 && instr.args[0].isReg() &&
+          instr.args[0] == instr.args[1] && instr.args[0] == instr.args[2]) {
+        req.operand_count = 4;
+        emit_operand(instr.args[0], req.operands[0], reloc_map, out_buff, 0);
+        emit_operand(instr.args[0], req.operands[1], reloc_map, out_buff, 1);
+        emit_operand(instr.args[0], req.operands[2], reloc_map, out_buff, 2);
+        req.operands[3].type = ZYDIS_OPERAND_TYPE_IMMEDIATE;
+        req.operands[3].imm.u = 0xFF;
+        req.mnemonic = ZYDIS_MNEMONIC_VPTERNLOGD;
+        return emit(out_buff, 0, &req);
+      }
       for (auto i = 0; i < req.operand_count; i++) {
         emit_operand(instr.args[i], req.operands[i], reloc_map, out_buff, i);
       }
       switch (instr.args[0].ty) {
         default:
+          fmt::println("{}", instr);
           TODO("UNREACH");
         case fmir::Type::Int8x4:
         case fmir::Type::Int8x8:
@@ -3395,6 +3411,7 @@ size_t emit_x86(ZydisEncoderRequest &req, const fmir::MInstr &instr,
       switch (instr.args[0].ty) {
         default:
           TODO("TODO");
+        case fmir::Type::Int32x2:
         case fmir::Type::Int32x4:
           req.mnemonic = ZYDIS_MNEMONIC_VPBROADCASTD;
           if (conf.target.features.avx512f || conf.target.features.avx512vl) {

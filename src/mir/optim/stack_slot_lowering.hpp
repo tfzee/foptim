@@ -89,6 +89,8 @@ class StackSlotLowering : public FunctionPass {
                 arg.ty == Type::Int32x2 || arg.ty == Type::Int8x4;
             if (keep_ty && (arg.scale == 8 || arg.scale == 4)) {
               arg = MArgument::MemOB(off, VReg::RBP(), arg.ty);
+            } else if (arg.scale == 64) {
+              arg = MArgument::MemOB(off, VReg::RBP(), Type::Float64x8);
             } else if (arg.scale == 32) {
               arg = MArgument::MemOB(off, VReg::RBP(), Type::Float64x4);
             } else if (arg.scale == 16) {

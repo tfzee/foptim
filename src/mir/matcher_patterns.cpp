@@ -1179,13 +1179,6 @@ void memory_rules(RuleSet &rules) {
     auto indx = valueToArg(mul_instr->args[0], res.result, data.alloc);
     ASSERT(base.isReg());
     ASSERT(indx.isReg());
-    if (add_instr->args[0].is_constant_global()) {
-      res.result.emplace_back(
-          GBaseSubtype::mov, res_reg,
-          MArgument::MemLIS(
-              add_instr->args[0].as_constant()->as_global()->name.c_str(),
-              indx.reg, consti_val, load_ty));
-    }
     res.result.emplace_back(
         GBaseSubtype::mov, res_reg,
         MArgument::MemBIS(base.reg, indx.reg, consti_val, load_ty));
@@ -1789,13 +1782,6 @@ void arith_rules(RuleSet &rules) {
     }
     auto base_reg = base.reg;
     auto indx_reg = indx.reg;
-    if (add_instr->args[0].is_constant_global()) {
-      res.result.emplace_back(
-          GBaseSubtype::mov, res_reg,
-          MArgument::MemLIS(
-              add_instr->args[0].as_constant()->as_global()->name.c_str(),
-              indx_reg, consti_val, res_ty));
-    }
     indx_reg.ty = res_ty;
     base_reg.ty = res_ty;
     res.result.emplace_back(
@@ -3235,6 +3221,17 @@ void base_rules(RuleSet &rules) {
                                         ExtraMatchData &data) {
     auto res_reg = valueToArg(hred_instr.result(), res.result, data.alloc);
     auto a1 = valueToArg(hred_instr->args[0], res.result, data.alloc);
+
+    if (a1.ty == Type::Int64x8 || a1.ty == Type::Int32x16) {
+      const auto half_ty =
+          a1.ty == Type::Int64x8 ? Type::Int64x4 : Type::Int32x8;
+      auto half = MArgument{data.alloc.get_new_register(half_ty), half_ty};
+      res.result.emplace_back(X86Subtype::vextractf64x4, half, a1,
+                              MArgument(static_cast<u8>(1)));
+      res.result.emplace_back(GVecSubtype::vadd, half, half,
+                              MArgument{a1.reg.retype(half_ty), half_ty});
+      a1 = half;
+    }
 
     switch (a1.ty) {
       default:
@@ -4804,33 +4801,33 @@ void base_rules(RuleSet &rules) {
               X86Subtype::vpextr, target,
               MArgument(input.reg.retype(helper_ty), helper_ty),
               MArgument(static_cast<u8>(1)));
-        } else if (rev_indx == 2) {
+        } else if (rev_indx < 8) {
           auto helper_ty = get_xmm_version_ty(target.ty);
           auto helper_reg = data.alloc.get_new_register(helper_ty);
           auto helper_arg = MArgument(helper_reg, helper_ty);
-          res.result.emplace_back(X86Subtype::vextract128, helper_arg, input,
-                                  MArgument(static_cast<u8>(1)));
-          res.result.emplace_back(GBaseSubtype::mov, target, helper_arg);
-        } else if (rev_indx == 3) {
-          auto helper_ty = get_xmm_version_ty(target.ty);
-          auto helper_reg = data.alloc.get_new_register(helper_ty);
-          auto helper_arg = MArgument(helper_reg, helper_ty);
-          res.result.emplace_back(X86Subtype::vextract128, helper_arg, input,
-                                  MArgument(static_cast<u8>(1)));
-          res.result.emplace_back(X86Subtype::vpextr, target, helper_arg,
-                                  MArgument(static_cast<u8>(1)));
+          res.result.emplace_back(
+              X86Subtype::vextract128, helper_arg, input,
+              MArgument(static_cast<u8>(static_cast<u32>(rev_indx) / 2)));
+          if (rev_indx % 2 == 0) {
+            res.result.emplace_back(GBaseSubtype::mov, target, helper_arg);
+          } else {
+            res.result.emplace_back(X86Subtype::vpextr, target, helper_arg,
+                                    MArgument(static_cast<u8>(1)));
+          }
         } else {
           fmt::println("{}", extract_instr);
           TODO("Impl");
         }
-      } else if (target.ty == Type::Float32 && rev_indx >= 4 && rev_indx < 8) {
-        // upper 128 bit half into a helper, then pick the lane there
+      } else if (target.ty == Type::Float32 && rev_indx >= 4 && rev_indx < 16) {
+        // the 128 bit chunk holding the lane into a helper, then pick the
+        // lane there
         auto helper_reg = data.alloc.get_new_register(helper_ty);
         auto helper_arg = MArgument(helper_reg, helper_ty);
-        res.result.emplace_back(X86Subtype::vextract128, helper_arg, input,
-                                MArgument(static_cast<u8>(1)));
+        res.result.emplace_back(
+            X86Subtype::vextract128, helper_arg, input,
+            MArgument(static_cast<u8>(static_cast<u32>(rev_indx) / 4)));
         auto ext_out = MArgument{target.reg.retype(helper_ty), helper_ty};
-        u8 mapp = static_cast<u8>(((rev_indx - 4) << 6) | 0b1110);
+        u8 mapp = static_cast<u8>(((rev_indx % 4) << 6) | 0b1110);
         res.result.emplace_back(GVecSubtype::vXor, ext_out, ext_out, ext_out);
         res.result.emplace_back(X86Subtype::vinsertps, ext_out, ext_out,
                                 helper_arg, MArgument{mapp});
@@ -4858,7 +4855,7 @@ void base_rules(RuleSet &rules) {
         res.result.emplace_back(GVecSubtype::vXor, ext_out, ext_out, ext_out);
         res.result.emplace_back(X86Subtype::vinsertps, ext_out, ext_out,
                                 input_x, MArgument{mapp});
-      } else if (target.ty == Type::Int32 && rev_indx < 8) {
+      } else if (target.ty == Type::Int32 && rev_indx < 16) {
         ASSERT(input.isReg());
         if (rev_indx < 4) {
           res.result.emplace_back(
@@ -4868,10 +4865,12 @@ void base_rules(RuleSet &rules) {
         } else {
           auto helper_reg = data.alloc.get_new_register(helper_ty);
           auto helper_arg = MArgument(helper_reg, helper_ty);
-          res.result.emplace_back(X86Subtype::vextract128, helper_arg, input,
-                                  MArgument(static_cast<u8>(1)));
-          res.result.emplace_back(X86Subtype::vpextr, target, helper_arg,
-                                  MArgument(static_cast<u8>(rev_indx - 4)));
+          res.result.emplace_back(
+              X86Subtype::vextract128, helper_arg, input,
+              MArgument(static_cast<u8>(static_cast<u32>(rev_indx) / 4)));
+          res.result.emplace_back(
+              X86Subtype::vpextr, target, helper_arg,
+              MArgument(static_cast<u8>(static_cast<u32>(rev_indx) % 4)));
         }
       } else {
         fmt::println("{} {}", target.ty, extract_instr);
