@@ -10,65 +10,108 @@ target triple = "x86_64-unknown-linux-gnu"
 define void @daxpy(i32 noundef %0, float noundef %1, ptr noundef %2, i32 noundef %3, ptr noundef %4, i32 noundef %5) #0 {
 ; CHECK: func daxpy ($2: i32, $3: f32, $4: i64, $5: i32, $6: i64, $7: i32, )
 ; CHECK-NEXT:  0:
+; CHECK-NEXT:    $rsp: i64 -= 8: i64
+; CHECK-NEXT:    push($rbx: i64, )
 ; CHECK-NEXT:    $r11d: i32 = $r8d: i32
 ; CHECK-NEXT:    $r8: i64 = $rcx: i64
 ; CHECK-NEXT:    $r10d: i32 = $edx: i32
 ; CHECK-NEXT:    $r9: i64 = $rsi: i64
-; CHECK-NEXT:    $mm1: f32 = $mm0: f32
-; CHECK-NEXT:    cjmp_int_sle($edi: i32, 0: i32, ) -> 6
+; CHECK-NEXT:    $mm2: f32 = $mm0: f32
+; CHECK-NEXT:    cjmp_int_sle($edi: i32, 0: i32, ) -> 10
 ; CHECK-NEXT:    jmp() -> 1
 ; CHECK-NEXT:  1:
 ; CHECK-NEXT:    clear $mm0: f32
-; CHECK-NEXT:    cjmp_flt_oeq($mm1: f32, $mm0: f32, ) -> 6
+; CHECK-NEXT:    cjmp_flt_oeq($mm2: f32, $mm0: f32, ) -> 10
 ; CHECK-NEXT:    jmp() -> 2
 ; CHECK-NEXT:  2:
-; CHECK-NEXT:    mov_sx($rax: i64, $edi: i32, )
-; CHECK-NEXT:    cjmp_int_ne($r10d: i32, 1: i32, ) -> 7
+; CHECK-NEXT:    mov_sx($rsi: i64, $edi: i32, )
+; CHECK-NEXT:    $rbx: i64 = 1: i64
+; CHECK-NEXT:    cmov_slt($rbx: i64, $rsi: i64, $rbx: i64, $rsi: i64, )
+; CHECK-NEXT:    lea($rax: i64, [$rbx*4 + 0]: i64, )
+; CHECK-NEXT:    $rax: i64 += -4: i64
+; CHECK-NEXT:    $rdx: i64 = $r9: i64
+; CHECK-NEXT:    $rdx: i64 += $rax: i64
+; CHECK-NEXT:    $rdx: i64 += 4: i64
+; CHECK-NEXT:    $rcx: i64 = $r8: i64
+; CHECK-NEXT:    $rcx: i64 += $rax: i64
+; CHECK-NEXT:    $rax: i64 = $rcx: i64
+; CHECK-NEXT:    $rax: i64 += 4: i64
+; CHECK-NEXT:    icmp_ugt($cl: i8, $rdx: i64, $r8: i64, )
+; CHECK-NEXT:    icmp_ugt($al: i8, $rax: i64, $r9: i64, )
+; CHECK-NEXT:    land2($cl: i8, $al: i8, )
+; CHECK-NEXT:    cjmp_int_ne($r10d: i32, 1: i32, ) -> 11
 ; CHECK-NEXT:    jmp() -> 3
 ; CHECK-NEXT:  3:
-; CHECK-NEXT:    cjmp_int_ne($r11d: i32, 1: i32, ) -> 7
+; CHECK-NEXT:    cjmp_int_ne($r11d: i32, 1: i32, ) -> 11
 ; CHECK-NEXT:    jmp() -> 4
 ; CHECK-NEXT:  4:
-; CHECK-NEXT:    clear $rcx: i64
+; CHECK-NEXT:    $rdx: i64 = $rbx: i64
+; CHECK-NEXT:    land2($rdx: i64, -8: i64, )
+; CHECK-NEXT:    icmp_eq($ldi: i8, $rdx: i64, 0: i64, )
+; CHECK-NEXT:    $mm1: f32 = $mm2: f32
+; CHECK-NEXT:    vbroadcast($ymm1: f32x8, $mm1: f32, )
+; CHECK-NEXT:    clear $rax: i64
+; CHECK-NEXT:    cjmp_or($ldi: i8, $cl: i8, ) -> 9
 ; CHECK-NEXT:    jmp() -> 5
 ; CHECK-NEXT:  5:
-; CHECK-NEXT:    $mm0: f32 = [$r9 + $rcx *4]: f32
-; CHECK-NEXT:    $mm0: f32 = $mm0: f32 * $mm1: f32
-; CHECK-NEXT:    $mm0: f32 = $mm0: f32 + [$r8 + $rcx *4]: f32
-; CHECK-NEXT:    [$r8 + $rcx *4]: f32 = $mm0: f32
-; CHECK-NEXT:    $rdx: i64 = $rcx: i64
-; CHECK-NEXT:    $rdx: i64 += 1: i64
-; CHECK-NEXT:    $rcx: i64 += 1: i64
-; CHECK-NEXT:    cjmp_int_slt($rdx: i64, $rax: i64, ) -> 5
+; CHECK-NEXT:    clear $rcx: i64
 ; CHECK-NEXT:    jmp() -> 6
 ; CHECK-NEXT:  6:
-; CHECK-NEXT:    ret()
+; CHECK-NEXT:    $ymm0: f32x8 = [$r9 + $rcx *4]: f32x8
+; CHECK-NEXT:    $ymm0: f32x8 = $ymm0: f32x8 * $ymm1: f32x8
+; CHECK-NEXT:    $ymm0: f32x8 = $ymm0: f32x8 + [$r8 + $rcx *4]: f32x8
+; CHECK-NEXT:    [$r8 + $rcx *4]: f32x8 = $ymm0: f32x8
+; CHECK-NEXT:    $rax: i64 = $rcx: i64
+; CHECK-NEXT:    $rax: i64 += 8: i64
+; CHECK-NEXT:    $rcx: i64 += 8: i64
+; CHECK-NEXT:    cjmp_int_ne($rax: i64, $rdx: i64, ) -> 6
+; CHECK-NEXT:    jmp() -> 7
 ; CHECK-NEXT:  7:
-; CHECK-NEXT:    clear $eax: i32
-; CHECK-NEXT:    $eax: i32 -= $edi: i32
-; CHECK-NEXT:    $eax: i32 += 1: i32
-; CHECK-NEXT:    $ecx: i32 = $eax: i32
-; CHECK-NEXT:    $ecx: i32 *= $r10d: i32
+; CHECK-NEXT:    cjmp_int_eq($rdx: i64, $rbx: i64, ) -> 10
+; CHECK-NEXT:    jmp() -> 8
+; CHECK-NEXT:  8:
+; CHECK-NEXT:    jmp() -> 9
+; CHECK-NEXT:  9:
+; CHECK-NEXT:    $mm0: f32 = [$r9 + $rax *4]: f32
+; CHECK-NEXT:    $mm0: f32 = $mm0: f32 * $mm2: f32
+; CHECK-NEXT:    $mm0: f32 = $mm0: f32 + [$r8 + $rax *4]: f32
+; CHECK-NEXT:    [$r8 + $rax *4]: f32 = $mm0: f32
+; CHECK-NEXT:    $rcx: i64 = $rax: i64
+; CHECK-NEXT:    $rcx: i64 += 1: i64
+; CHECK-NEXT:    $rax: i64 += 1: i64
+; CHECK-NEXT:    cjmp_int_slt($rcx: i64, $rsi: i64, ) -> 9
+; CHECK-NEXT:    jmp() -> 10
+; CHECK-NEXT:  10:
+; CHECK-NEXT:    pop($rbx: i64, )
+; CHECK-NEXT:    vzeroupper()
+; CHECK-NEXT:    ret()
+; CHECK-NEXT:  11:
+; CHECK-NEXT:    clear $ecx: i32
+; CHECK-NEXT:    $ecx: i32 -= $edi: i32
+; CHECK-NEXT:    $ecx: i32 += 1: i32
+; CHECK-NEXT:    $eax: i32 = $ecx: i32
+; CHECK-NEXT:    $eax: i32 *= $r10d: i32
 ; CHECK-NEXT:    clear $esi: i32
-; CHECK-NEXT:    cmov_slt($esi: i32, $ecx: i32, $r10d: i32, 0: i32, )
+; CHECK-NEXT:    cmov_slt($esi: i32, $eax: i32, $r10d: i32, 0: i32, )
+; CHECK-NEXT:    $eax: i32 = $ecx: i32
 ; CHECK-NEXT:    $eax: i32 *= $r11d: i32
 ; CHECK-NEXT:    clear $ecx: i32
 ; CHECK-NEXT:    cmov_slt($ecx: i32, $eax: i32, $r11d: i32, 0: i32, )
 ; CHECK-NEXT:    clear $edx: i32
 ; CHECK-NEXT:    $eax: i32 = $ecx: i32
-; CHECK-NEXT:    jmp() -> 8
-; CHECK-NEXT:  8:
+; CHECK-NEXT:    jmp() -> 12
+; CHECK-NEXT:  12:
 ; CHECK-NEXT:    mov_sx($rcx: i64, $esi: i32, )
 ; CHECK-NEXT:    $mm0: f32 = [$r9 + $rcx *4]: f32
 ; CHECK-NEXT:    mov_sx($rcx: i64, $eax: i32, )
-; CHECK-NEXT:    $mm0: f32 = $mm0: f32 * $mm1: f32
+; CHECK-NEXT:    $mm0: f32 = $mm0: f32 * $mm2: f32
 ; CHECK-NEXT:    $mm0: f32 = $mm0: f32 + [$r8 + $rcx *4]: f32
 ; CHECK-NEXT:    [$r8 + $rcx *4]: f32 = $mm0: f32
 ; CHECK-NEXT:    $esi: i32 += $r10d: i32
 ; CHECK-NEXT:    $eax: i32 += $r11d: i32
 ; CHECK-NEXT:    $edx: i32 += 1: i32
-; CHECK-NEXT:    cjmp_int_slt($edx: i32, $edi: i32, ) -> 8
-; CHECK-NEXT:    jmp() -> 6
+; CHECK-NEXT:    cjmp_int_slt($edx: i32, $edi: i32, ) -> 12
+; CHECK-NEXT:    jmp() -> 10
   %7 = alloca i32, align 4
   %8 = alloca float, align 4
   %9 = alloca ptr, align 8

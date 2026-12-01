@@ -6,6 +6,7 @@
 #include "optim/func_passes/vectorizer/loop.hpp"
 #include "optim/func_passes/vectorizer/recipes.hpp"
 #include "optim/helper/helper.hpp"
+#include "optim/helper/loop_assumptions.hpp"
 #include "optim/helper/scev_expander.hpp"
 
 namespace foptim::optim::vec {
@@ -252,8 +253,7 @@ LoopBlocks emit_loop(fir::Context &ctx, Plan &plan) {
 
   // header executions, computed in the entry block
   fir::ValueR total_trip;
-  // set when a widened recurrence was only assumed not to wrap, true at run
-  // time if one of them does
+  // set when an assumption of the plan (LoopAssumptions) fails at run time
   fir::ValueR wrapped;
   bool has_wrapped = false;
   {
@@ -264,29 +264,11 @@ LoopBlocks emit_loop(fir::Context &ctx, Plan &plan) {
     }
     fir::Builder b{entry->get_terminator()};
     total_trip = b.build_int_add(last_iter, cint(1, trip_bw));
-    // every assumed recurrence stays in its type up to the iteration after the
-    // last one, they are monotonic so the end value tells
-    if (!evo.assumed_no_wrap().empty()) {
-      SCEVExpander ex{ctx, evo, entry->get_terminator()};
-      const auto i64 = ctx->get_int_type(64);
-      auto k = trip_bw < 64 ? b.build_zext(last_iter, i64) : last_iter;
-      k = b.build_int_add(k, cint(1, 64));
-      for (const auto &nw : evo.assumed_no_wrap()) {
-        const auto rec = evo.expr(nw.rec);
-        const auto start = ex.expand(rec.a);
-        const auto narrow = ctx->get_int_type(static_cast<u16>(rec.bw));
-        const auto step = evo.expr(rec.b).cval_i();
-        auto widen = [&](fir::ValueR v) {
-          return nw.is_signed ? b.build_sext(v, i64) : b.build_zext(v, i64);
-        };
-        const auto wend =
-            b.build_int_add(widen(start), b.build_int_mul(k, cint(step, 64)));
-        const auto bad = b.build_int_cmp(widen(b.build_itrunc(wend, narrow)),
-                                         wend, fir::ICmpInstrSubType::NE);
-        wrapped =
-            has_wrapped ? b.build_binary_op(wrapped, bad, BinSub::Or) : bad;
-        has_wrapped = true;
-      }
+    const auto failed = emit_assumption_failure(
+        ctx, evo, entry->get_terminator(), last_iter, l.assumptions);
+    if (failed) {
+      wrapped = *failed;
+      has_wrapped = true;
     }
   }
   entry->get_terminator().replace_bb(hdr, vpre, true);

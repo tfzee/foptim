@@ -7,19 +7,48 @@ define void @scaled2(ptr %src, ptr %dst, i32 %count) {
 ; CHECK-NEXT:{
 ; CHECK-NEXT:  bb0(%0{nocapture; readonly; }: ptr, %1{nocapture; }: ptr, %2{}: i32):
 ; CHECK-NEXT:    %3: i1 = IntSGT(%2, 0:i32){} NUses:1
-; CHECK-NEXT:    %4: i64 = SExt(%2){} NUses:1
-; CHECK-NEXT:    %5: () = CondBranch<bb1(0:i64), bb2()>(%3){} NUses:0
-; CHECK-NEXT:  bb1(%6{}: i64):
-; CHECK-NEXT:    %7: i64 = IntMul(%6, 4:i64){NSW; NUW; } NUses:2
-; CHECK-NEXT:    %8: ptr = PtrAdd(%0, %7){NSW; InBounds; } NUses:1
-; CHECK-NEXT:    %9: i32 = Load(%8){} NUses:1
-; CHECK-NEXT:    %10: ptr = PtrAdd(%1, %7){NSW; InBounds; } NUses:1
-; CHECK-NEXT:    %11: i32 = Store(%10, %9){} NUses:0
-; CHECK-NEXT:    %12: i64 = IntAdd(%6, 1:i64){NSW; } NUses:2
-; CHECK-NEXT:    %13: i1 = IntSLT(%12, %4){} NUses:1
-; CHECK-NEXT:    %14: () = CondBranch<bb1(%12), bb2()>(%13){} NUses:0
+; CHECK-NEXT:    %4: i64 = SExt(%2){} NUses:2
+; CHECK-NEXT:    %5: i64 = INTRIN:SMax(%4, 1:i64){} NUses:3
+; CHECK-NEXT:    %6: i64 = PTR_INT(%0){} NUses:2
+; CHECK-NEXT:    %7: i64 = PTR_INT(%1){} NUses:2
+; CHECK-NEXT:    %8: i64 = IntMul(%5, 4:i64){} NUses:1
+; CHECK-NEXT:    %9: i64 = IntAdd(%8, -4:i64){} NUses:2
+; CHECK-NEXT:    %10: i64 = IntAdd(%6, %9){} NUses:1
+; CHECK-NEXT:    %11: i64 = IntAdd(%10, 4:i64){} NUses:1
+; CHECK-NEXT:    %12: i64 = IntAdd(%7, %9){} NUses:1
+; CHECK-NEXT:    %13: i64 = IntAdd(%12, 4:i64){} NUses:1
+; CHECK-NEXT:    %14: i1 = IntUGT(%11, %7){} NUses:1
+; CHECK-NEXT:    %15: i1 = IntUGT(%13, %6){} NUses:1
+; CHECK-NEXT:    %16: i1 = And(%14, %15){} NUses:1
+; CHECK-NEXT:    %17: () = CondBranch<bb1(), bb2()>(%3){} NUses:0
+; CHECK-NEXT:  bb3(%18{}: i64):
+; CHECK-NEXT:    %19: i64 = IntMul(%18, 4:i64){NSW; NUW; } NUses:2
+; CHECK-NEXT:    %20: ptr = PtrAdd(%0, %19){NSW; InBounds; } NUses:1
+; CHECK-NEXT:    %21: i32 = Load(%20){} NUses:1
+; CHECK-NEXT:    %22: ptr = PtrAdd(%1, %19){NSW; InBounds; } NUses:1
+; CHECK-NEXT:    %23: i32 = Store(%22, %21){} NUses:0
+; CHECK-NEXT:    %24: i64 = IntAdd(%18, 1:i64){NSW; } NUses:2
+; CHECK-NEXT:    %25: i1 = IntSLT(%24, %4){} NUses:1
+; CHECK-NEXT:    %26: () = CondBranch<bb3(%24), bb2()>(%25){} NUses:0
 ; CHECK-NEXT:  bb2():
-; CHECK-NEXT:    %15: () = Return(){} NUses:0
+; CHECK-NEXT:    %27: () = Return(){} NUses:0
+; CHECK-NEXT:  bb1():
+; CHECK-NEXT:    %28: i64 = And(%5, -8:i64){} NUses:3
+; CHECK-NEXT:    %29: i1 = IntEQ(%28, 0:i64){} NUses:1
+; CHECK-NEXT:    %30: i1 = Or(%29, %16){} NUses:1
+; CHECK-NEXT:    %31: () = CondBranch<bb3(0:i64), bb4(0:i64)>(%30){} NUses:0
+; CHECK-NEXT:  bb4(%32{}: i64):
+; CHECK-NEXT:    %33: i64 = IntMul(%32, 4:i64){NSW; NUW; } NUses:2
+; CHECK-NEXT:    %34: ptr = PtrAdd(%0, %33){NSW; InBounds; } NUses:1
+; CHECK-NEXT:    %35: 8@i32 = Load(%34){} NUses:1
+; CHECK-NEXT:    %36: ptr = PtrAdd(%1, %33){NSW; InBounds; } NUses:1
+; CHECK-NEXT:    %37: 8@i32 = Store(%36, %35){} NUses:0
+; CHECK-NEXT:    %38: i64 = IntAdd(%32, 8:i64){} NUses:3
+; CHECK-NEXT:    %39: i1 = IntNE(%38, %28){} NUses:1
+; CHECK-NEXT:    %40: () = CondBranch<bb4(%38), bb5()>(%39){} NUses:0
+; CHECK-NEXT:  bb5():
+; CHECK-NEXT:    %41: i1 = IntEQ(%28, %5){} NUses:1
+; CHECK-NEXT:    %42: () = CondBranch<bb2(), bb3(%38)>(%41){} NUses:0
 ; CHECK-NEXT:}
 entry:
   br label %h
@@ -51,19 +80,48 @@ define void @scaled3(ptr %src, ptr %dst, i32 %count) {
 ; CHECK-NEXT:{
 ; CHECK-NEXT:  bb0(%0{nocapture; readonly; }: ptr, %1{nocapture; }: ptr, %2{}: i32):
 ; CHECK-NEXT:    %3: i1 = IntSGT(%2, 0:i32){} NUses:1
-; CHECK-NEXT:    %4: i64 = SExt(%2){} NUses:1
-; CHECK-NEXT:    %5: () = CondBranch<bb1(0:i64), bb2()>(%3){} NUses:0
-; CHECK-NEXT:  bb1(%6{}: i64):
-; CHECK-NEXT:    %7: i64 = IntMul(%6, 4:i64){NSW; NUW; } NUses:2
-; CHECK-NEXT:    %8: ptr = PtrAdd(%0, %7){NSW; InBounds; } NUses:1
-; CHECK-NEXT:    %9: i32 = Load(%8){} NUses:1
-; CHECK-NEXT:    %10: ptr = PtrAdd(%1, %7){NSW; InBounds; } NUses:1
-; CHECK-NEXT:    %11: i32 = Store(%10, %9){} NUses:0
-; CHECK-NEXT:    %12: i64 = IntAdd(%6, 1:i64){NSW; } NUses:2
-; CHECK-NEXT:    %13: i1 = IntSLT(%12, %4){} NUses:1
-; CHECK-NEXT:    %14: () = CondBranch<bb1(%12), bb2()>(%13){} NUses:0
+; CHECK-NEXT:    %4: i64 = SExt(%2){} NUses:2
+; CHECK-NEXT:    %5: i64 = INTRIN:SMax(%4, 1:i64){} NUses:3
+; CHECK-NEXT:    %6: i64 = PTR_INT(%0){} NUses:2
+; CHECK-NEXT:    %7: i64 = PTR_INT(%1){} NUses:2
+; CHECK-NEXT:    %8: i64 = IntMul(%5, 4:i64){} NUses:1
+; CHECK-NEXT:    %9: i64 = IntAdd(%8, -4:i64){} NUses:2
+; CHECK-NEXT:    %10: i64 = IntAdd(%6, %9){} NUses:1
+; CHECK-NEXT:    %11: i64 = IntAdd(%10, 4:i64){} NUses:1
+; CHECK-NEXT:    %12: i64 = IntAdd(%7, %9){} NUses:1
+; CHECK-NEXT:    %13: i64 = IntAdd(%12, 4:i64){} NUses:1
+; CHECK-NEXT:    %14: i1 = IntUGT(%11, %7){} NUses:1
+; CHECK-NEXT:    %15: i1 = IntUGT(%13, %6){} NUses:1
+; CHECK-NEXT:    %16: i1 = And(%14, %15){} NUses:1
+; CHECK-NEXT:    %17: () = CondBranch<bb1(), bb2()>(%3){} NUses:0
+; CHECK-NEXT:  bb3(%18{}: i64):
+; CHECK-NEXT:    %19: i64 = IntMul(%18, 4:i64){NSW; NUW; } NUses:2
+; CHECK-NEXT:    %20: ptr = PtrAdd(%0, %19){NSW; InBounds; } NUses:1
+; CHECK-NEXT:    %21: i32 = Load(%20){} NUses:1
+; CHECK-NEXT:    %22: ptr = PtrAdd(%1, %19){NSW; InBounds; } NUses:1
+; CHECK-NEXT:    %23: i32 = Store(%22, %21){} NUses:0
+; CHECK-NEXT:    %24: i64 = IntAdd(%18, 1:i64){NSW; } NUses:2
+; CHECK-NEXT:    %25: i1 = IntSLT(%24, %4){} NUses:1
+; CHECK-NEXT:    %26: () = CondBranch<bb3(%24), bb2()>(%25){} NUses:0
 ; CHECK-NEXT:  bb2():
-; CHECK-NEXT:    %15: () = Return(){} NUses:0
+; CHECK-NEXT:    %27: () = Return(){} NUses:0
+; CHECK-NEXT:  bb1():
+; CHECK-NEXT:    %28: i64 = And(%5, -8:i64){} NUses:3
+; CHECK-NEXT:    %29: i1 = IntEQ(%28, 0:i64){} NUses:1
+; CHECK-NEXT:    %30: i1 = Or(%29, %16){} NUses:1
+; CHECK-NEXT:    %31: () = CondBranch<bb3(0:i64), bb4(0:i64)>(%30){} NUses:0
+; CHECK-NEXT:  bb4(%32{}: i64):
+; CHECK-NEXT:    %33: i64 = IntMul(%32, 4:i64){NSW; NUW; } NUses:2
+; CHECK-NEXT:    %34: ptr = PtrAdd(%0, %33){NSW; InBounds; } NUses:1
+; CHECK-NEXT:    %35: 8@i32 = Load(%34){} NUses:1
+; CHECK-NEXT:    %36: ptr = PtrAdd(%1, %33){NSW; InBounds; } NUses:1
+; CHECK-NEXT:    %37: 8@i32 = Store(%36, %35){} NUses:0
+; CHECK-NEXT:    %38: i64 = IntAdd(%32, 8:i64){} NUses:3
+; CHECK-NEXT:    %39: i1 = IntNE(%38, %28){} NUses:1
+; CHECK-NEXT:    %40: () = CondBranch<bb4(%38), bb5()>(%39){} NUses:0
+; CHECK-NEXT:  bb5():
+; CHECK-NEXT:    %41: i1 = IntEQ(%28, %5){} NUses:1
+; CHECK-NEXT:    %42: () = CondBranch<bb2(), bb3(%38)>(%41){} NUses:0
 ; CHECK-NEXT:}
 entry:
   br label %h

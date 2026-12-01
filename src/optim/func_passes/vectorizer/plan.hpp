@@ -14,6 +14,7 @@
 #include "optim/analysis/mem/block_mem_access.hpp"
 #include "optim/analysis/mem/loop_mem_dep.hpp"
 #include "optim/cost_model/machine.hpp"
+#include "optim/helper/loop_assumptions.hpp"
 #include "utils/arena.hpp"
 
 namespace foptim::optim::vec {
@@ -401,6 +402,9 @@ struct LoopData {
   u32 n_scalar_ops = 0;
   u32 n_reductions = 0;
   TVec<LoopMemDep::Access> accesses;
+  // what the plan only assumes, checked in the entry block (the vector loop is
+  // skipped if one fails), filled by plan_finish
+  LoopAssumptions assumptions;
   // instructions of the body without the terminator
   double scalar_cost = 0.0;
   // legal vfs with their benefit, largest first, dependences not checked yet

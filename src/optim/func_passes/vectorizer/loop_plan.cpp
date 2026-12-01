@@ -236,7 +236,7 @@ bool loop_legal(const Plan &plan, u32 vf, const Features &features) {
 // Estimated saving of the whole loop for vf lanes (scalar cost of all
 // iterations minus the vector loop, the setup and the scalar remainder).
 i64 loop_benefit(const Plan &plan, u32 vf, const Features &features,
-                 u32 assumed_trip) {
+                 u32 assumed_trip, u32 n_range_checks = 0) {
   namespace cm = cost_model;
   const auto &l = plan.loop;
   const auto tput = [&](cm::OpKind kind, u32 bits, u32 lanes) {
@@ -313,9 +313,11 @@ i64 loop_benefit(const Plan &plan, u32 vf, const Features &features,
                                               tput(cm::OpKind::IntAlu, 32, 4)) +
                       (max_parts - 1) * tput(cm::OpKind::IntAlu, 32, vf);
   // the chunk that holds the exit runs again in the scalar loop
-  const double overhead = 8 * tput(cm::OpKind::IntAlu, 64, 1) +
-                          l.n_reductions * hred +
-                          (l.early_exits.empty() ? 0.0 : vf * s);
+  // a range check is the ends of two ranges (multiply and two adds each), two
+  // compares, an and and an or
+  const double overhead =
+      (8 + 10 * n_range_checks) * tput(cm::OpKind::IntAlu, 64, 1) +
+      l.n_reductions * hred + (l.early_exits.empty() ? 0.0 : vf * s);
   const double vector_total = overhead +
                               static_cast<double>(vtrip / vf) * body +
                               static_cast<double>(rest) * s;
@@ -1413,17 +1415,28 @@ class LoopSeedProvider final : public SeedProvider {
 
   bool plan_finish(PlanEnv &env, Seed &seed, Plan &plan) final {
     LoopMemDep dep{*plan.evo, env.aa, IterSpan{env.cfg, seed.loop}};
+    const FeatureSet feature_set(env.ctx.config->target);
     const auto &acc = plan.loop.accesses;
     u32 best_vf = 0;
     i64 best_benefit = 0;
-    for (const auto &[vf, benefit] : plan.loop.vf_options) {
-      if (best_vf != 0 && benefit <= best_benefit) {
+    TVec<LoopMemDep::RangeCheck> best_checks;
+    constexpr size_t MaxRangeChecks = 4;
+    for (const auto &[vf, plan_benefit] : plan.loop.vf_options) {
+      if (best_vf != 0 && plan_benefit <= best_benefit) {
         continue;
       }
+      i64 benefit = plan_benefit;
       bool deps_ok = true;
+      TVec<LoopMemDep::RangeCheck> checks;
       for (size_t i = 0; i < acc.size() && deps_ok; i++) {
         for (size_t j = i + 1; j < acc.size() && deps_ok; j++) {
-          deps_ok = dep.query(acc[i], acc[j], vf) == MemDep::Independent;
+          LoopMemDep::RangeCheck rc;
+          deps_ok = dep.query(acc[i], acc[j], vf, &rc) == MemDep::Independent;
+          if (!deps_ok && rc.start_a != InvalidSCEV &&
+              checks.size() < MaxRangeChecks) {
+            checks.push_back(rc);
+            deps_ok = true;
+          }
           if constexpr (DebugLoopRejects) {
             if (!deps_ok) {
               fmt::println("  vf {} accesses {} and {} may overlap", vf, i, j);
@@ -1431,14 +1444,22 @@ class LoopSeedProvider final : public SeedProvider {
           }
         }
       }
+      if (deps_ok && !checks.empty()) {
+        benefit = loop_benefit(plan, vf, feature_set.features,
+                               env.config.assumed_trip,
+                               static_cast<u32>(checks.size()));
+        deps_ok = benefit > 0 && (best_vf == 0 || benefit > best_benefit);
+      }
       if (deps_ok) {
         best_vf = vf;
         best_benefit = benefit;
+        best_checks = std::move(checks);
       }
     }
     if (best_vf == 0) {
       return reject(__LINE__);
     }
+    plan.loop.assumptions.disjoint = std::move(best_checks);
     // the widened recurrences that were assumed not to wrap are checked in the
     // entry block, in 64 bit with a trip count of at most 32 bits
     for (const auto &nw : plan.evo->assumed_no_wrap()) {
