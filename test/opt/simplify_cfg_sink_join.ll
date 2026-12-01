@@ -159,29 +159,25 @@ define i32 @effect_behind(i1 %c, i32 %x, i32 %acc, ptr %p) {
 ; CHECK-LABEL: func effect_behind<CC: C, LINK: external, > Uses: 0
 ; CHECK-NEXT:{
 ; CHECK-NEXT:  bb0(%0{}: i1, %1{}: i32, %2{}: i32, %3{}: ptr):
-; CHECK-NEXT:    %4: () = CondBranch<bb1(), bb2()>(%0){} NUses:0
-; CHECK-NEXT:  bb1():
-; CHECK-NEXT:    %5: i32 = IntAdd(%1, %2){} NUses:1
-; CHECK-NEXT:    %6: i32 = Store(%3, 1:i32){} NUses:0
-; CHECK-NEXT:    %7: () = Branch<bb3(%5)>(){} NUses:0
+; CHECK-NEXT:    %4: () = CondBranch<bb1(1:i32, %2), bb2()>(%0){} NUses:0
 ; CHECK-NEXT:  bb2():
-; CHECK-NEXT:    %8: () = Call(side){extTy: ()(); } NUses:0
-; CHECK-NEXT:    %9: i32 = IntAdd(%1, 7:i32){} NUses:1
-; CHECK-NEXT:    %10: i32 = Store(%3, 2:i32){} NUses:0
-; CHECK-NEXT:    %11: () = Branch<bb3(%9)>(){} NUses:0
-; CHECK-NEXT:  bb3(%12{}: i32):
-; CHECK-NEXT:    %13: () = Call(use, %12){extTy: ()(i32 ); } NUses:0
-; CHECK-NEXT:    %14: () = Call(use, %12){extTy: ()(i32 ); } NUses:0
-; CHECK-NEXT:    %15: () = Call(use, %12){extTy: ()(i32 ); } NUses:0
-; CHECK-NEXT:    %16: () = Call(use, %12){extTy: ()(i32 ); } NUses:0
-; CHECK-NEXT:    %17: () = Call(use, %12){extTy: ()(i32 ); } NUses:0
-; CHECK-NEXT:    %18: () = Call(use, %12){extTy: ()(i32 ); } NUses:0
-; CHECK-NEXT:    %19: () = Call(use, %12){extTy: ()(i32 ); } NUses:0
-; CHECK-NEXT:    %20: () = Call(use, %12){extTy: ()(i32 ); } NUses:0
-; CHECK-NEXT:    %21: () = Call(use, %12){extTy: ()(i32 ); } NUses:0
-; CHECK-NEXT:    %22: () = Call(use, %12){extTy: ()(i32 ); } NUses:0
-; CHECK-NEXT:    %23: () = Call(use, %12){extTy: ()(i32 ); } NUses:0
-; CHECK-NEXT:    %24: i32 = Return(%12){} NUses:0
+; CHECK-NEXT:    %5: () = Call(side){extTy: ()(); } NUses:0
+; CHECK-NEXT:    %6: () = Branch<bb1(2:i32, 7:i32)>(){} NUses:0
+; CHECK-NEXT:  bb1(%7{}: i32, %8{}: i32):
+; CHECK-NEXT:    %9: i32 = IntAdd(%1, %8){} NUses:12
+; CHECK-NEXT:    %10: i32 = Store(%3, %7){} NUses:0
+; CHECK-NEXT:    %11: () = Call(use, %9){extTy: ()(i32 ); } NUses:0
+; CHECK-NEXT:    %12: () = Call(use, %9){extTy: ()(i32 ); } NUses:0
+; CHECK-NEXT:    %13: () = Call(use, %9){extTy: ()(i32 ); } NUses:0
+; CHECK-NEXT:    %14: () = Call(use, %9){extTy: ()(i32 ); } NUses:0
+; CHECK-NEXT:    %15: () = Call(use, %9){extTy: ()(i32 ); } NUses:0
+; CHECK-NEXT:    %16: () = Call(use, %9){extTy: ()(i32 ); } NUses:0
+; CHECK-NEXT:    %17: () = Call(use, %9){extTy: ()(i32 ); } NUses:0
+; CHECK-NEXT:    %18: () = Call(use, %9){extTy: ()(i32 ); } NUses:0
+; CHECK-NEXT:    %19: () = Call(use, %9){extTy: ()(i32 ); } NUses:0
+; CHECK-NEXT:    %20: () = Call(use, %9){extTy: ()(i32 ); } NUses:0
+; CHECK-NEXT:    %21: () = Call(use, %9){extTy: ()(i32 ); } NUses:0
+; CHECK-NEXT:    %22: i32 = Return(%9){} NUses:0
 ; CHECK-NEXT:}
 entry:
   br i1 %c, label %t, label %e

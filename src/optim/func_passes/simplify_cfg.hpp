@@ -75,6 +75,8 @@ class SimplifyCFG final : public FunctionPass {
   // value doesnt change), then we can remove the bb arg and replace all uses
   // with the value itself
   bool remove_constant_bb_args(CFG::Node &curr, bool is_entry);
+  bool widen_const_bb_args(fir::Function &func, CFG::Node &curr,
+                           bool is_entry);
   // If we got bb args and multiple predecessors. If for 2 bb args
   // all of the incoming got the same for both
   // we can merge them both into 1 bbarg
@@ -118,6 +120,8 @@ class SimplifyCFG final : public FunctionPass {
   bool hoist_common_front(CFG::Node &curr);
   bool sink_into_join(fir::Function &func, CFG &cfg, Dominators &dom,
                       CFG::Node &curr, bool is_entry);
+  bool sink_stores_into_join(fir::Function &func, CFG &cfg, Dominators &dom,
+                             CFG::Node &curr, bool is_entry);
   // only when the cost model says the select beats the branch
   bool if_convert_arms(CFG &cfg, Dominators &dom, CFG::Node &curr,
                        const cost_model::Machine &machine);

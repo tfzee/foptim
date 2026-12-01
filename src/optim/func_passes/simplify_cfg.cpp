@@ -1932,6 +1932,82 @@ bool SimplifyCFG::sink_into_join(fir::Function &func, CFG &cfg, Dominators &dom,
   return changed;
 }
 
+bool SimplifyCFG::sink_stores_into_join(fir::Function &func, CFG &cfg,
+                                        Dominators &dom, CFG::Node &curr,
+                                        bool is_entry) {
+  ZoneScopedN("sink stores into join");
+  auto join = curr.bb;
+  if (is_entry || join->get_uses().size() != 2) {
+    return false;
+  }
+  const auto use0 = join->get_uses()[0];
+  const auto use1 = join->get_uses()[1];
+  if (use0.type != fir::UseType::BB || use1.type != fir::UseType::BB) {
+    return false;
+  }
+  auto term0 = use0.user;
+  auto term1 = use1.user;
+  if (term0 == term1 || !term0->is(fir::InstrType::BranchInstr) ||
+      !term1->is(fir::InstrType::BranchInstr)) {
+    return false;
+  }
+  const auto pred0 = term0->get_parent();
+  const auto pred1 = term1->get_parent();
+  if (pred0 == join || pred1 == join ||
+      dom.dominates(cfg.get_bb_id(join), cfg.get_bb_id(pred0)) ||
+      dom.dominates(cfg.get_bb_id(join), cfg.get_bb_id(pred1))) {
+    return false;
+  }
+  const auto last_store = [](fir::BasicBlock bb) -> std::optional<fir::Instr> {
+    for (size_t i = bb->instructions.size() - 1; i > 0; i--) {
+      auto instr = bb->instructions[i - 1];
+      if (instr->is(fir::InstrType::StoreInstr)) {
+        return instr;
+      }
+      if (instr->has_pot_sideeffects() ||
+          instr->is(fir::InstrType::LoadInstr)) {
+        return std::nullopt;
+      }
+    }
+    return std::nullopt;
+  };
+  const auto s0 = last_store(pred0);
+  const auto s1 = last_store(pred1);
+  if (!s0 || !s1) {
+    return false;
+  }
+  auto i0 = *s0;
+  auto i1 = *s1;
+  if (i0->Atomic || i1->Atomic || i0->Volatile || i1->Volatile ||
+      i0->args[0] != i1->args[0] ||
+      i0->args[1].get_type() != i1->args[1].get_type()) {
+    return false;
+  }
+  const auto *m0 = func.get_access_meta(i0);
+  const auto *m1 = func.get_access_meta(i1);
+  const bool same_meta = (m0 == nullptr && m1 == nullptr) ||
+                         (m0 != nullptr && m1 != nullptr && *m0 == *m1);
+  auto value = i0->args[1];
+  if (i0->args[1] != i1->args[1]) {
+    auto new_arg = func.ctx->storage.insert_bb_arg(
+        fir::BBArgumentData{join, i0->args[1].get_type()});
+    join.add_arg(new_arg);
+    term0.add_bb_arg(use0.argId, i0->args[1]);
+    term1.add_bb_arg(use1.argId, i1->args[1]);
+    value = fir::ValueR{new_arg};
+  }
+  fir::Builder b{join};
+  b.at_start(join);
+  b.move_instr(i0);
+  i0.replace_arg(1, value);
+  if (!same_meta) {
+    func.erase_access_meta(i0);
+  }
+  i1.destroy();
+  utils::StatCollector::get().addi(1, "SunkStoreIntoJoin");
+  return true;
+}
+
 bool SimplifyCFG::if_convert_arms(CFG &cfg, Dominators &dom, CFG::Node &curr,
                                   const cost_model::Machine &machine) {
   ZoneScopedN("cond to cmove3");
@@ -2597,6 +2673,51 @@ bool SimplifyCFG::thread_const_cond_edges(CFG &cfg, CFG::Node &curr) {
   return false;
 }
 
+bool SimplifyCFG::widen_const_bb_args(fir::Function &func, CFG::Node &curr,
+                                      bool is_entry) {
+  if (curr.bb->n_args() == 0 || is_entry) {
+    return false;
+  }
+  bool modified = false;
+  TVec<fir::Use> uses{curr.bb->uses.begin(), curr.bb->uses.end()};
+  for (u32 i = 0; i < curr.bb->n_args(); i++) {
+    auto arg = curr.bb->args[i];
+    if (arg->get_n_uses() != 1 || !arg->get_type()->is_int()) {
+      continue;
+    }
+    auto ext = arg->uses[0].user;
+    if (arg->uses[0].type != fir::UseType::NormalArg ||
+        !(ext->is(fir::InstrType::ZExt) || ext->is(fir::InstrType::SExt))) {
+      continue;
+    }
+    bool all_const = !uses.empty();
+    for (auto use : uses) {
+      const auto v = use.user->bbs[use.argId].args[i];
+      all_const = all_const && v.is_constant() && v.as_constant()->is_int();
+    }
+    if (!all_const) {
+      continue;
+    }
+    auto new_ty = ext->result_type();
+    const bool is_zext = ext->is(fir::InstrType::ZExt);
+    auto *ctx = func.ctx;
+    for (auto use : uses) {
+      const auto &a =
+          use.user->bbs[use.argId].args[i].as_constant()->as_apint();
+      const auto wide = is_zext ? a.zext(new_ty->get_bitwidth())
+                                : a.sext(new_ty->get_bitwidth());
+      use.user.replace_bb_arg(use.argId, i,
+                              fir::ValueR{ctx->get_constant_int(wide)});
+    }
+    arg->_type = new_ty;
+    ext->replace_all_uses(fir::ValueR{arg});
+    ext.destroy();
+    utils::StatCollector::get().addi(1, "WidenedConstBBArg");
+    modified = true;
+  }
+  return modified;
+}
+
 SimplifyCFG::Res SimplifyCFG::simplify_bb_args(fir::Context &ctx, CFG &cfg,
                                                Dominators &dom,
                                                fir::Function &func,
@@ -2622,6 +2743,10 @@ SimplifyCFG::Res SimplifyCFG::simplify_bb_args(fir::Context &ctx, CFG &cfg,
     if constexpr (debug_print) {
       fmt::println("4");
     }
+    live.valid = false;
+    return Res::Changed;
+  }
+  if (widen_const_bb_args(func, curr, is_entry)) {
     live.valid = false;
     return Res::Changed;
   }
@@ -2708,6 +2833,10 @@ SimplifyCFG::Res SimplifyCFG::simplify_cfg(CFG &cfg, Dominators &dom,
   }
 
   if (sink_into_join(func, cfg, dom, curr, is_entry)) {
+    return Res::Changed;
+  }
+
+  if (sink_stores_into_join(func, cfg, dom, curr, is_entry)) {
     return Res::Changed;
   }
 

@@ -10,13 +10,12 @@ define void @divisor(i1 %c, i32 %x, ptr %p) {
 ; CHECK-NEXT:    %3: () = CondBranch<bb1(), bb2()>(%0){} NUses:0
 ; CHECK-NEXT:  bb1():
 ; CHECK-NEXT:    %4: i32 = IntSDiv(%1, 20:i32){} NUses:1
-; CHECK-NEXT:    %5: i32 = Store(%2, %4){} NUses:0
-; CHECK-NEXT:    %6: () = Branch<bb3()>(){} NUses:0
+; CHECK-NEXT:    %5: () = Branch<bb3(%4)>(){} NUses:0
 ; CHECK-NEXT:  bb2():
-; CHECK-NEXT:    %7: i32 = IntSDiv(%1, 99:i32){} NUses:1
-; CHECK-NEXT:    %8: i32 = Store(%2, %7){} NUses:0
-; CHECK-NEXT:    %9: () = Branch<bb3()>(){} NUses:0
-; CHECK-NEXT:  bb3():
+; CHECK-NEXT:    %6: i32 = IntSDiv(%1, 99:i32){} NUses:1
+; CHECK-NEXT:    %7: () = Branch<bb3(%6)>(){} NUses:0
+; CHECK-NEXT:  bb3(%8{}: i32):
+; CHECK-NEXT:    %9: i32 = Store(%2, %8){} NUses:0
 ; CHECK-NEXT:    %10: () = Call(use, %1){extTy: ()(i32 ); } NUses:0
 ; CHECK-NEXT:    %11: () = Call(use, %1){extTy: ()(i32 ); } NUses:0
 ; CHECK-NEXT:    %12: () = Call(use, %1){extTy: ()(i32 ); } NUses:0
@@ -57,12 +56,11 @@ define void @dividend(i1 %c, i32 %x, ptr %p) {
 ; CHECK-LABEL: func dividend<CC: C, LINK: external, > Uses: 0
 ; CHECK-NEXT:{
 ; CHECK-NEXT:  bb0(%0{}: i1, %1{}: i32, %2{}: ptr):
-; CHECK-NEXT:    %3: () = CondBranch<bb1(20:i32), bb1(99:i32)>(%0){} NUses:0
-; CHECK-NEXT:  bb1(%4{}: i32):
-; CHECK-NEXT:    %5: i32 = IntSDiv(%4, %1){} NUses:1
-; CHECK-NEXT:    %6: i32 = Store(%2, %5){} NUses:0
-; CHECK-NEXT:    %7: () = Branch<bb2()>(){} NUses:0
-; CHECK-NEXT:  bb2():
+; CHECK-NEXT:    %3: i32 = Select(%0, 20:i32, 99:i32){} NUses:1
+; CHECK-NEXT:    %4: i32 = IntSDiv(%3, %1){} NUses:1
+; CHECK-NEXT:    %5: i32 = Store(%2, %4){} NUses:0
+; CHECK-NEXT:    %6: () = Call(use, %1){extTy: ()(i32 ); } NUses:0
+; CHECK-NEXT:    %7: () = Call(use, %1){extTy: ()(i32 ); } NUses:0
 ; CHECK-NEXT:    %8: () = Call(use, %1){extTy: ()(i32 ); } NUses:0
 ; CHECK-NEXT:    %9: () = Call(use, %1){extTy: ()(i32 ); } NUses:0
 ; CHECK-NEXT:    %10: () = Call(use, %1){extTy: ()(i32 ); } NUses:0
@@ -71,9 +69,7 @@ define void @dividend(i1 %c, i32 %x, ptr %p) {
 ; CHECK-NEXT:    %13: () = Call(use, %1){extTy: ()(i32 ); } NUses:0
 ; CHECK-NEXT:    %14: () = Call(use, %1){extTy: ()(i32 ); } NUses:0
 ; CHECK-NEXT:    %15: () = Call(use, %1){extTy: ()(i32 ); } NUses:0
-; CHECK-NEXT:    %16: () = Call(use, %1){extTy: ()(i32 ); } NUses:0
-; CHECK-NEXT:    %17: () = Call(use, %1){extTy: ()(i32 ); } NUses:0
-; CHECK-NEXT:    %18: () = Return(){} NUses:0
+; CHECK-NEXT:    %16: () = Return(){} NUses:0
 ; CHECK-NEXT:}
 entry:
   br i1 %c, label %t, label %e
