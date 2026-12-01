@@ -787,23 +787,55 @@ size_t emit_gjmp(ZydisEncoderRequest &req, const fmir::MInstr &instr,
       auto targ = req.operands[0];
       auto a = req.operands[1];
       auto b = req.operands[2];
+      // we need to clear the full reg if we want to be safe
+      const auto full =
+          ZydisRegisterGetLargestEnclosing(req.machine_mode, targ.reg.value);
+      // a compare that does not read the register may have the clearing xor in
+      // front (shorter than a mov, breaks the dependency), else a mov goes
+      // behind it, it keeps the flags. A relocation of the compare expects it
+      // at the start of the buffer, so those keep the mov.
+      auto blocks_xor = [&](const ZydisEncoderOperand &op) {
+        auto same = [&](ZydisRegister r) {
+          return r != ZYDIS_REGISTER_NONE &&
+                 ZydisRegisterGetLargestEnclosing(req.machine_mode, r) == full;
+        };
+        if (op.type == ZYDIS_OPERAND_TYPE_REGISTER) {
+          return same(op.reg.value);
+        }
+        if (op.type == ZYDIS_OPERAND_TYPE_MEMORY) {
+          return same(op.mem.base) || same(op.mem.index) ||
+                 op.mem.base == ZYDIS_REGISTER_RIP ||
+                 op.mem.base == ZYDIS_REGISTER_NONE;
+        }
+        return false;
+      };
+      const bool xor_first = !blocks_xor(a) && !blocks_xor(b);
+      u64 off = 0;
+      if (xor_first) {
+        req.mnemonic = ZYDIS_MNEMONIC_XOR;
+        req.operands[0] = targ;
+        req.operands[0].reg.value = full;
+        req.operands[1] = req.operands[0];
+        req.operand_count = 2;
+        off = emit(out_buff, off, &req);
+      }
       req.mnemonic = ZYDIS_MNEMONIC_CMP;
       req.operands[0] = a;
       req.operands[1] = b;
       req.operand_count = 2;
-      ZY_ASS_REQ(ZydisEncoderEncodeInstruction(&req, out_buff, &length), req);
+      off = emit(out_buff, off, &req);
+      length = off;
 
-      // we need to clear the full reg if we want to be safe
-      req.mnemonic = ZYDIS_MNEMONIC_MOV;
-      // operands[0] still holds the compare lhs (can be a memory operand)
-      req.operands[0] = targ;
-      req.operands[0].reg.value =
-          ZydisRegisterGetLargestEnclosing(req.machine_mode, targ.reg.value);
-      req.operands[1] = {};
-      req.operands[1].type = ZYDIS_OPERAND_TYPE_IMMEDIATE;
-      req.operands[1].imm.u = 0;
-      req.operand_count = 2;
-      length = emit(out_buff, length, &req);
+      if (!xor_first) {
+        req.mnemonic = ZYDIS_MNEMONIC_MOV;
+        req.operands[0] = targ;
+        req.operands[0].reg.value = full;
+        req.operands[1] = {};
+        req.operands[1].type = ZYDIS_OPERAND_TYPE_IMMEDIATE;
+        req.operands[1].imm.u = 0;
+        req.operand_count = 2;
+        length = emit(out_buff, length, &req);
+      }
       req.mnemonic = ZYDIS_MNEMONIC_INVALID;
 
       switch (static_cast<fmir::GJumpSubtype>(instr.sop)) {
@@ -2380,6 +2412,7 @@ size_t emit_x86(ZydisEncoderRequest &req, const fmir::MInstr &instr,
       switch (instr.args[0].ty) {
         default:
           TODO("UNREACH");
+        case fmir::Type::Int32x2:
         case fmir::Type::Int32x4:
         case fmir::Type::Int32x8:
         case fmir::Type::Int32x16:
@@ -2390,10 +2423,13 @@ size_t emit_x86(ZydisEncoderRequest &req, const fmir::MInstr &instr,
         case fmir::Type::Int64x8:
           req.mnemonic = ZYDIS_MNEMONIC_VPABSQ;
           break;
+        case fmir::Type::Int8x4:
+        case fmir::Type::Int8x8:
         case fmir::Type::Int8x16:
         case fmir::Type::Int8x32:
           req.mnemonic = ZYDIS_MNEMONIC_VPABSB;
           break;
+        case fmir::Type::Int16x4:
         case fmir::Type::Int16x8:
         case fmir::Type::Int16x16:
           req.mnemonic = ZYDIS_MNEMONIC_VPABSW;
@@ -2435,10 +2471,12 @@ size_t emit_x86(ZydisEncoderRequest &req, const fmir::MInstr &instr,
         default:
         case fmir::Type::INVALID:
           UNREACH();
+        case fmir::Type::Int32x2:
         case fmir::Type::Int32x4:
         case fmir::Type::Int32x8:
           req.mnemonic = ZYDIS_MNEMONIC_VPSRLD;
           break;
+        case fmir::Type::Int16x4:
         case fmir::Type::Int16x8:
         case fmir::Type::Int16x16:
           req.mnemonic = ZYDIS_MNEMONIC_VPSRLW;
@@ -2663,15 +2701,19 @@ size_t emit_x86(ZydisEncoderRequest &req, const fmir::MInstr &instr,
       switch (instr.args[0].ty) {
         default:
           TODO("UNREACH");
+        case fmir::Type::Int8x4:
+        case fmir::Type::Int8x8:
         case fmir::Type::Int8x16:
         case fmir::Type::Int8x32:
           req.mnemonic = ZYDIS_MNEMONIC_VPCMPEQB;
           break;
+        case fmir::Type::Int16x4:
         case fmir::Type::Int16x8:
         case fmir::Type::Int16x16:
           req.mnemonic = ZYDIS_MNEMONIC_VPCMPEQW;
           break;
         case fmir::Type::Float32:
+        case fmir::Type::Int32x2:
         case fmir::Type::Int32x4:
         case fmir::Type::Float32x2:
         case fmir::Type::Float32x4:
@@ -2698,14 +2740,18 @@ size_t emit_x86(ZydisEncoderRequest &req, const fmir::MInstr &instr,
         default:
           fmt::println("{}", instr);
           TODO("UNREACH");
+        case fmir::Type::Int8x4:
+        case fmir::Type::Int8x8:
         case fmir::Type::Int8x16:
         case fmir::Type::Int8x32:
           req.mnemonic = ZYDIS_MNEMONIC_VPCMPGTB;
           break;
+        case fmir::Type::Int16x4:
         case fmir::Type::Int16x8:
         case fmir::Type::Int16x16:
           req.mnemonic = ZYDIS_MNEMONIC_VPCMPGTW;
           break;
+        case fmir::Type::Int32x2:
         case fmir::Type::Int32x4:
         case fmir::Type::Int32x8:
           req.mnemonic = ZYDIS_MNEMONIC_VPCMPGTD;

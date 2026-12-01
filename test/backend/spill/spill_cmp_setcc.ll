@@ -4,7 +4,7 @@
 ; RUN: %foffcc %s %t.o --no-reorder-funcs
 ; RUN: llvm-objdump -d --no-show-raw-insn -M intel %t.o | FileCheck %s --check-prefix=ASM
 ; ASM: cmp qword ptr [rbp - {{.*}}], {{r[a-z0-9]+}}
-; ASM-NEXT: mov {{r[a-z0-9]+}}, 0x0
+; ASM: setne {{[a-z0-9]+}}
 
 define i64 @spill_icmp(ptr %p) {
 ; CHECK: func spill_icmp ($2: i64, )

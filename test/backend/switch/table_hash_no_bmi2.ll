@@ -18,8 +18,7 @@ define void @f(i32 %v) {
 ; CHECK-NEXT:    $rax: i64 *= $rcx: i64
 ; CHECK-NEXT:    shr2($rax: i64, 60: i64, )
 ; CHECK-NEXT:    lea($rcx: i64, [lookup_table_f_0]: i64, )
-; CHECK-NEXT:    $ecx: i32 = [$rcx + $rax *4]: i32
-; CHECK-NEXT:    cjmp_int_eq($ecx: i32, $edi: i32, ) -> 6
+; CHECK-NEXT:    cjmp_int_eq($edi: i32, [$rcx + $rax *4]: i32, ) -> 6
 ; CHECK-NEXT:    jmp() -> 1
 ; CHECK-NEXT:  1:
 ; CHECK-NEXT:    ret()

@@ -86,7 +86,7 @@ passes = [
       "ArgPromotion", "FuncPropAnnotator", "FunctionDedupDiff", "PartialInlineSplit", "LateInline", "GDCE", "IPCP", "FuncPropAnnotator", "SORA", "Mem2Reg",
       "SimplifyCFG", "LVN", "SCCP", "DCE", "IntrinSimplify", "SimplifyCFG",
       "InstSimplify", "SCCP", "DCE", "InstSimplify", "ConstLoopEval", "LoopSimplify",
-      "LoopRotate", "SimplifyCFG", "LoopUnswitch", "DSE", "DCE", "IntrinConv", "DCE", "SLPVectorizer", "LoopUnroll", "SimplifyCFG", "DCE", "SLPVectorizer", "InstSimplify",
+      "LoopRotate", "SimplifyCFG", "LoopUnswitch", "DSE", "DCE", "IntrinConv", "DCE", "LICM", "SLPVectorizer", "LoopUnroll", "SimplifyCFG", "DCE", "SLPVectorizer", "InstSimplify",
       "SimplifyCFG",
       "ArgPromotion", "FuncPropAnnotator", "FunctionDedupDiff", "LateInline",
       "GDCE", "IPCP", "FuncPropAnnotator", "SORA", "Mem2Reg",

@@ -19,8 +19,7 @@ define void @f(i32 %v) {
 ; CHECK-NEXT:    pext($eax: i32, $edi: i32, $eax: i32, )
 ; CHECK-NEXT:    mov_zx($rax: i64, $eax: i32, )
 ; CHECK-NEXT:    lea($rcx: i64, [lookup_table_f_0]: i64, )
-; CHECK-NEXT:    $ecx: i32 = [$rcx + $rax *4]: i32
-; CHECK-NEXT:    cjmp_int_eq($ecx: i32, $edi: i32, ) -> 9
+; CHECK-NEXT:    cjmp_int_eq($edi: i32, [$rcx + $rax *4]: i32, ) -> 9
 ; CHECK-NEXT:    jmp() -> 1
 ; CHECK-NEXT:  1:
 ; CHECK-NEXT:    ret()
@@ -141,8 +140,7 @@ define void @f_calls(i32 %v) {
 ; CHECK-NEXT:    pext($eax: i32, $edi: i32, $eax: i32, )
 ; CHECK-NEXT:    mov_zx($rax: i64, $eax: i32, )
 ; CHECK-NEXT:    lea($rcx: i64, [lookup_table_f_calls_0]: i64, )
-; CHECK-NEXT:    $ecx: i32 = [$rcx + $rax *4]: i32
-; CHECK-NEXT:    cjmp_int_eq($ecx: i32, $edi: i32, ) -> 11
+; CHECK-NEXT:    cjmp_int_eq($edi: i32, [$rcx + $rax *4]: i32, ) -> 11
 ; CHECK-NEXT:    jmp() -> 1
 ; CHECK-NEXT:  1:
 ; CHECK-NEXT:    ret()

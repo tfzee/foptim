@@ -705,10 +705,34 @@ bool select_legal(const PlanNode &n, LaneSpace /*space*/, u32 vf,
   return mask_width_ok(n.type->get_bitwidth(), vf);
 }
 
-// a zext of a mask is not a vector operation
+// lane width of the masks a zext of bits takes, 0 if the lanes do not agree
+// or the vector form of the compares does not exist
+u32 zext_mask_bits(const TVec<fir::ValueR> &values) {
+  const auto res_bits = values.back().as_instr()->result_type()->get_bitwidth();
+  const u32 bits = mask_bits_of(values.back().as_instr()->args[0]);
+  for (auto v : values) {
+    if (mask_bits_of(v.as_instr()->args[0]) != bits) {
+      return 0;
+    }
+  }
+  return bits <= res_bits && mask_width_ok(bits, values.size()) ? bits : 0;
+}
+// the lanes of a mask are all ones or zeros, so the zext of a mask is a shift
+// in the lane width of the compare followed by a widening
 bool zext_match(const TVec<fir::ValueR> &values, BundleCtx &ctx) {
-  return match_same_instr(values, ctx) &&
-         !is_i1(values.back().as_instr()->args[0].get_type());
+  if (!match_same_instr(values, ctx)) {
+    return false;
+  }
+  if (!is_i1(values.back().as_instr()->args[0].get_type())) {
+    return true;
+  }
+  return zext_mask_bits(values) != 0;
+}
+void zext_init(PlanNode &n, const TVec<fir::ValueR> &values, const InitCtx &c) {
+  init_flex(n, values, c);
+  if (is_i1(values.back().as_instr()->args[0].get_type())) {
+    n.sub = zext_mask_bits(values);
+  }
 }
 // widening of integer lanes, the source lanes have to be a vector already
 bool widen_match_loop(LoopCtx &c, fir::Instr i, PlanNode &n, bool sign) {
@@ -833,10 +857,10 @@ bool intrin_match_loop(LoopCtx &c, fir::Instr i, PlanNode &n) {
       n_operands = ty->is_float() ? 1 : 0;
       break;
     case fir::IntrinsicSubType::Bswap:
-      n_operands = ty->is_int() && ty->get_bitwidth() >= 16 &&
-                           ty->get_bitwidth() <= 64
-                       ? 1
-                       : 0;
+      n_operands =
+          ty->is_int() && ty->get_bitwidth() >= 16 && ty->get_bitwidth() <= 64
+              ? 1
+              : 0;
       break;
     case fir::IntrinsicSubType::UMin:
     case fir::IntrinsicSubType::UMax:
@@ -1172,7 +1196,7 @@ const Recipe Recipes[] = {
      .name = "zext",
      .match_bundle = zext_match,
      .match_loop = zext_match_loop,
-     .init = init_flex,
+     .init = zext_init,
      .n_args = n_args_1,
      .legal = zext_legal,
      .cost = model_cost},
@@ -1604,6 +1628,13 @@ fir::ValueR emit_node(fir::Context &ctx, fir::Builder &bb, const PlanNode &n,
     case NodeKind::Binary:
       return bb.build_binary_op(ops[0], ops[1], static_cast<BinSub>(n.sub));
     case NodeKind::Zext:
+      if (n.sub != 0 && n.sub < n.type->get_bitwidth()) {
+        // the mask becomes 0 or 1 in its own lane width, then it is widened
+        return bb.build_zext(
+            bb.build_zext(ops[0],
+                          ctx->get_vec_type(ctx->get_int_type(n.sub), vf)),
+            ctx->get_vec_type(n.type, vf));
+      }
       return bb.build_zext(ops[0], ctx->get_vec_type(n.type, vf));
     case NodeKind::Widen:
       return n.sub == 1 ? bb.build_sext(ops[0], ctx->get_vec_type(n.type, vf))

@@ -163,6 +163,89 @@ bool flip_scalar_fcmp(fir::FCmpInstrSubType &sub) {
   }
 }
 
+// memory operand of a foldable load, made by the Load rules so every
+// addressing pattern applies; the instructions that compute the address are
+// appended to res
+std::optional<MArgument> folded_load_operand(fir::ValueR val, fir::Instr user,
+                                             MatchResult &res,
+                                             ExtraMatchData &data) {
+  if (!can_fold_load(val, user)) {
+    return std::nullopt;
+  }
+  const auto load = val.as_instr();
+  MatchResult load_res;
+  for (const auto &rule : builtin_rules().rules_for(load->get_instr_type())) {
+    if (rule.subtype != 0 && rule.subtype != load->get_instr_subtype()) {
+      continue;
+    }
+    load_res.result.clear();
+    if (rule.generate(load, load_res, data)) {
+      break;
+    }
+    load_res.result.clear();
+  }
+  if (load_res.result.empty() ||
+      !load_res.result.back().is(GBaseSubtype::mov) ||
+      !load_res.result.back().args[1].isMem()) {
+    return std::nullopt;
+  }
+  auto mem = load_res.result.back().args[1];
+  load_res.result.pop_back();
+  for (const auto &instr : load_res.result) {
+    res.result.push_back(instr);
+  }
+  return mem;
+}
+
+std::pair<MArgument, MArgument> icmp_operands(fir::Instr cmp_instr,
+                                              fir::ICmpInstrSubType &sub,
+                                              MatchResult &res,
+                                              ExtraMatchData &data) {
+  using Sub = fir::ICmpInstrSubType;
+  auto a = cmp_instr->args[0];
+  auto b = cmp_instr->args[1];
+  if (a.is_constant()) {
+    return {valueToArg(a, res.result, data.alloc),
+            valueToArg(b, res.result, data.alloc)};
+  }
+  if (prefer_load_second(cmp_instr)) {
+    std::swap(a, b);
+    switch (sub) {
+      case Sub::SLT:
+        sub = Sub::SGT;
+        break;
+      case Sub::SGT:
+        sub = Sub::SLT;
+        break;
+      case Sub::SLE:
+        sub = Sub::SGE;
+        break;
+      case Sub::SGE:
+        sub = Sub::SLE;
+        break;
+      case Sub::ULT:
+        sub = Sub::UGT;
+        break;
+      case Sub::UGT:
+        sub = Sub::ULT;
+        break;
+      case Sub::ULE:
+        sub = Sub::UGE;
+        break;
+      case Sub::UGE:
+        sub = Sub::ULE;
+        break;
+      default:
+        break;
+    }
+  }
+  auto v1 = valueToArg(a, res.result, data.alloc);
+  if (auto mem = folded_load_operand(b, cmp_instr, res, data)) {
+    return {v1, *mem};
+  }
+  return {v1, valueToArg(b, res.result, data.alloc)};
+}
+
 // all lanes set
 MArgument vec_all_ones(MArgument like, MatchResult &res, ExtraMatchData &data) {
   auto ones = MArgument(data.alloc.get_new_register(like.ty), like.ty);
@@ -1551,8 +1634,7 @@ void cjmp_rules(RuleSet &rules) {
 
     auto &bb_with_args = branch_instr->bbs[0];
     auto target_bb = branch_instr->bbs[0].bb;
-    auto v1 = valueToArg(cmp_instr->args[0], res.result, data.alloc);
-    auto v2 = valueToArg(cmp_instr->args[1], res.result, data.alloc);
+    auto [v1, v2] = icmp_operands(cmp_instr, sub_type, res, data);
 
     // auto comp_ty = v1_orig.ty;
 
@@ -4012,18 +4094,19 @@ void base_rules(RuleSet &rules) {
 
     auto res_arg = MArgument(res_reg, value_type(cmp_instr.result()));
 
-    auto arg1 = valueToArg(cmp_instr->args[0], res.result, data.alloc);
-    auto arg2 = valueToArg(cmp_instr->args[1], res.result, data.alloc);
-
     if (is_mask_type(cmp_instr.result_type())) {
+      auto arg1 = valueToArg(cmp_instr->args[0], res.result, data.alloc);
+      auto arg2 = valueToArg(cmp_instr->args[1], res.result, data.alloc);
       vector_icmp(cmp_instr, res_arg, arg1, arg2, res, data);
       return true;
     }
+    auto sub_type =
+        static_cast<fir::ICmpInstrSubType>(cmp_instr->get_instr_subtype());
+    auto [arg1, arg2] = icmp_operands(cmp_instr, sub_type, res, data);
 
     GJumpSubtype op = GJumpSubtype::icmp_eq;
 
-    switch (
-        static_cast<fir::ICmpInstrSubType>(cmp_instr->get_instr_subtype())) {
+    switch (sub_type) {
       case fir::ICmpInstrSubType::SLT:
         op = GJumpSubtype::icmp_slt;
         break;
@@ -4209,29 +4292,10 @@ void base_rules(RuleSet &rules) {
       res.result.emplace_back(GBaseSubtype::mov, res_reg, val);
       return true;
     }
-    if (sext_instr->args[0].get_type()->is_int() &&
-        can_fold_load(sext_instr->args[0], sext_instr)) {
-      const auto load = sext_instr->args[0].as_instr();
-      MatchResult load_res;
-      for (const auto &rule :
-           builtin_rules().rules_for(load->get_instr_type())) {
-        if (rule.subtype != 0 && rule.subtype != load->get_instr_subtype()) {
-          continue;
-        }
-        load_res.result.clear();
-        if (rule.generate(load, load_res, data)) {
-          break;
-        }
-        load_res.result.clear();
-      }
-      if (!load_res.result.empty() &&
-          load_res.result.back().is(GBaseSubtype::mov) &&
-          load_res.result.back().args[1].isMem()) {
-        val = load_res.result.back().args[1];
-        load_res.result.pop_back();
-        for (const auto &instr : load_res.result) {
-          res.result.push_back(instr);
-        }
+    if (sext_instr->args[0].get_type()->is_int()) {
+      if (auto mem =
+              folded_load_operand(sext_instr->args[0], sext_instr, res, data)) {
+        val = *mem;
       }
     }
     res.result.emplace_back(GConvSubtype::mov_sx, res_reg, val);
@@ -4243,26 +4307,51 @@ void base_rules(RuleSet &rules) {
     auto res_reg = valueToArg(zext_instr.result(), res.result, data.alloc);
 
     if (is_mask_type(zext_instr->args[0].get_type())) {
-      // all ones lanes shifted down to one
-      const bool wide =
-          res_reg.ty == Type::Int64x2 || res_reg.ty == Type::Int64x4;
-      const bool dword =
-          res_reg.ty == Type::Int32x4 || res_reg.ty == Type::Int32x8;
-      const bool narrow =
-          res_reg.ty == Type::Int8x16 || res_reg.ty == Type::Int8x32 ||
-          res_reg.ty == Type::Int16x8 || res_reg.ty == Type::Int16x16;
-      if (get_size(val.ty) != get_size(res_reg.ty) ||
-          !(wide || dword || narrow)) {
-        fmt::println("{:cd}", zext_instr);
+      const bool same_width = get_size(val.ty) == get_size(res_reg.ty);
+      Type mask_ty = val.ty;
+      switch (val.ty) {
+        case Type::Float32x2:
+          mask_ty = Type::Int32x2;
+          break;
+        case Type::Float32x4:
+          mask_ty = Type::Int32x4;
+          break;
+        case Type::Float32x8:
+          mask_ty = Type::Int32x8;
+          break;
+        case Type::Float64x2:
+          mask_ty = Type::Int64x2;
+          break;
+        case Type::Float64x4:
+          mask_ty = Type::Int64x4;
+          break;
+        default:
+          break;
+      }
+      auto ones =
+          same_width ? res_reg
+                     : MArgument(data.alloc.get_new_register(mask_ty), mask_ty);
+      const bool wide = mask_ty == Type::Int64x2 || mask_ty == Type::Int64x4;
+      const bool dword = mask_ty == Type::Int32x4 || mask_ty == Type::Int32x8 ||
+                         mask_ty == Type::Int32x2;
+      const bool narrow = mask_ty == Type::Int8x16 ||
+                          mask_ty == Type::Int8x32 || mask_ty == Type::Int8x4 ||
+                          mask_ty == Type::Int8x8 || mask_ty == Type::Int16x8 ||
+                          mask_ty == Type::Int16x16 || mask_ty == Type::Int16x4;
+      if (!(wide || dword || narrow)) {
+        fmt::println("{:cd} {}", zext_instr, static_cast<int>(mask_ty));
         TODO("zext of a mask to this vector type");
       }
       if (narrow) {
         // there is no byte shift, the absolute value of all ones is one
-        res.result.emplace_back(X86Subtype::vpabs, res_reg, val);
-        return true;
+        res.result.emplace_back(X86Subtype::vpabs, ones, val);
+      } else {
+        res.result.emplace_back(X86Subtype::psrl, ones, val,
+                                MArgument(static_cast<u8>(wide ? 63 : 31)));
       }
-      res.result.emplace_back(X86Subtype::psrl, res_reg, val,
-                              MArgument(static_cast<u8>(wide ? 63 : 31)));
+      if (!same_width) {
+        res.result.emplace_back(GConvSubtype::mov_zx, res_reg, ones);
+      }
       return true;
     }
     res.result.emplace_back(GConvSubtype::mov_zx, res_reg, val);
