@@ -2881,13 +2881,16 @@ size_t emit_x86(ZydisEncoderRequest &req, const fmir::MInstr &instr,
       for (auto i = 0; i < req.operand_count; i++) {
         emit_operand(instr.args[i], req.operands[i], reloc_map, out_buff, i);
       }
-      if (instr.args[0].is_fp()) {
-        req.mnemonic = ZYDIS_MNEMONIC_VINSERTF128;
+      // the 128 bit forms only take a ymm destination
+      const bool to_zmm = get_size(instr.args[0].ty) == 64;
+      if (!instr.args[0].is_int()) {
+        req.mnemonic = to_zmm ? ZYDIS_MNEMONIC_VINSERTF32X4
+                              : ZYDIS_MNEMONIC_VINSERTF128;
       } else {
-        req.mnemonic = ZYDIS_MNEMONIC_VINSERTI128;
+        req.mnemonic = to_zmm ? ZYDIS_MNEMONIC_VINSERTI32X4
+                              : ZYDIS_MNEMONIC_VINSERTI128;
       }
-      ZY_ASS_REQ(ZydisEncoderEncodeInstruction(&req, out_buff, &length), req);
-      return length;
+      return emit(out_buff, 0, &req);
     }
     case fmir::X86Subtype::movhlps: {
       for (auto i = 0; i < req.operand_count; i++) {

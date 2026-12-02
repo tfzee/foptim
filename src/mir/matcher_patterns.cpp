@@ -441,7 +441,7 @@ void insert_lane_generic(fir::Instr insert_instr, MatchResult &res,
     res.result.emplace_back(X86Subtype::vpinsr, dst, dst, src,
                             MArgument(static_cast<u8>(j)));
   };
-  if (get_size(target.ty) == 32) {
+  if (get_size(target.ty) >= 32) {
     auto h = MArgument(data.alloc.get_new_register(xmm_ty), xmm_ty);
     res.result.emplace_back(X86Subtype::vextract128, h, target,
                             MArgument(static_cast<u8>(half)));
@@ -4622,7 +4622,8 @@ void base_rules(RuleSet &rules) {
         return true;
       }
       auto helper_ty = get_xmm_version_ty(input.ty);
-      if ((target.ty == Type::Int64x4 || target.ty == Type::Float64x4) &&
+      if ((target.ty == Type::Int64x4 || target.ty == Type::Float64x4 ||
+           target.ty == Type::Float64x8) &&
           (input.ty == Type::Int64 || input.ty == Type::Float64)) {
         // patch the lane in its 128 bit half and put the half back
         auto half = static_cast<u8>(rev_indx >> 1);

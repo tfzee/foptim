@@ -77,6 +77,7 @@ passes = [
       "ArgPromotion", "FuncPropAnnotator", "FunctionDedupDiff", "GDCE", "IPCP",
       "GlobalPromotion", "Inline", "GDCE", "FuncPropAnnotator",
       "SimplifyCFG", "DCE",
+      "GlobalSORA",
 ]
 
 [pipeline.fir.default_release_late]
@@ -94,6 +95,7 @@ passes = [
       "IntrinConv", "DCE", "SLPVectorizer", "InstSimplify", "SimplifyCFG",
       "LegalizeVecs", "SCCP", "LVN", "InstSimplify", "DCE", "LVN", "InstSimplify", "DCE",  
       "IntrinSimplify", "SimplifyCFG", "DCE",
+      "GlobalSORA",
 ]
 
 [pipeline.fir.default_release_cleanup_round]
@@ -146,6 +148,7 @@ max_live_ins = 8
 
 [pass.fir.FuncPropAnnotator]
 [pass.fir.GlobalPromotion]
+[pass.fir.GlobalSORA]
 [pass.fir.ArgPromotion]
 [pass.fir.GDCE]
 [pass.fir.IPCP]

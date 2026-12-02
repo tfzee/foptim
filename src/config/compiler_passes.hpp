@@ -49,6 +49,7 @@
 #include "optim/module_passes/func_property_annotator.hpp"
 #include "optim/module_passes/function_dedup.hpp"
 #include "optim/module_passes/global_dce.hpp"
+#include "optim/module_passes/global_sora.hpp"
 #include "optim/module_passes/global_promotion.hpp"
 #include "optim/module_passes/inline.hpp"
 #include "optim/module_passes/legalize_ints.hpp"
@@ -592,6 +593,12 @@ struct FuncPropAnnotatorConf : public ModulePassConf<FuncPropAnnotatorConf> {
 struct GlobalPromotionConf : public ModulePassConf<GlobalPromotionConf> {
   static constexpr const char *BaseName = "GlobalPromotion";
   using Pass = optim::GlobalPromotion;
+  bool pass_parse(toml::table & /*unused*/) { return true; }
+  void construct_module_pass(Pass & /*unused*/) {};
+};
+struct GlobalSORAConf : public ModulePassConf<GlobalSORAConf> {
+  static constexpr const char *BaseName = "GlobalSORA";
+  using Pass = optim::GlobalSORA;
   bool pass_parse(toml::table & /*unused*/) { return true; }
   void construct_module_pass(Pass & /*unused*/) {};
 };

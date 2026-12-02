@@ -17,6 +17,7 @@ namespace foptim::optim {
 
 class LICM final : public FunctionPass {
   bool split_edges = false;
+  LoopInfoAnalysis *loops = nullptr;
 
  public:
   PreservedAnalysis apply(fir::Context &ctx, fir::Function &func) override {
@@ -24,6 +25,7 @@ class LICM final : public FunctionPass {
     CFG &cfg = AnalysisManager::cfg(func);
     Dominators &dom = AnalysisManager::dom(func);
     LoopInfoAnalysis linfo{dom};
+    loops = &linfo;
 
     bool modified = false;
     split_edges = false;
@@ -461,9 +463,208 @@ class LICM final : public FunctionPass {
     return any;
   }
 
+  // a call that reads at most memory and returns can be skipped
+  static bool is_pure_call(fir::Instr instr) {
+    if (!instr->is(fir::InstrType::CallInstr)) {
+      return false;
+    }
+    auto callee = instr->get_arg(0);
+    if (!callee.is_constant() || !callee.as_constant()->is_func()) {
+      return false;
+    }
+    const auto &attribs = callee.as_constant()->as_func()->attribs;
+    return (attribs.mem_read_none || attribs.mem_read_only) &&
+           attribs.must_return;
+  }
+
+  // Part of the body that only matters in the last iteration moves behind the
+  // loop. The part is entered from one block through an unconditional edge,
+  // everything it leaves goes to the single leaving block of the loop, it has
+  // no effects and its values are only used on the exit edge. The leaving
+  // block has no effects either, so the memory the part reads in the last
+  // iteration is the memory the exit sees. The loop then jumps over the part
+  // and the exit edge runs it.
+  bool sink_to_exit(fir::Function &func, CFG &cfg, Dominators &dom,
+                    const LoopInfo &info) {
+    if (info.leaving_nodes.size() != 1 || info.leaving_nodes[0] == info.head) {
+      return false;
+    }
+    const u32 s_id = info.leaving_nodes[0];
+    auto s_bb = cfg.bbrs[s_id].bb;
+    auto s_term = s_bb->get_terminator();
+    if (!s_term->is(fir::InstrType::CondBranchInstr) || !s_bb->args.empty()) {
+      return false;
+    }
+    u16 exit_edge = 0;
+    u32 n_exit = 0;
+    for (u16 i = 0; i < s_term->bbs.size(); i++) {
+      if (!info.contains(cfg.get_bb_id(s_term->bbs[i].bb))) {
+        exit_edge = i;
+        n_exit++;
+      }
+    }
+    if (n_exit != 1) {
+      return false;
+    }
+    for (auto instr : s_bb->instructions) {
+      if (instr != s_term &&
+          (instr->pot_modifies_mem() || instr->has_pot_sideeffects() ||
+           instr->is_critical())) {
+        return false;
+      }
+    }
+
+    for (auto p_id : info.body_nodes) {
+      if (p_id == s_id) {
+        continue;
+      }
+      auto p_bb = cfg.bbrs[p_id].bb;
+      auto p_term = p_bb->get_terminator();
+      if (!p_term->is(fir::InstrType::BranchInstr) || p_term->bbs.size() != 1) {
+        continue;
+      }
+      auto r0_bb = p_term->bbs[0].bb;
+      const u32 r0_id = cfg.get_bb_id(r0_bb);
+      if (r0_id == s_id || r0_id == info.head || !info.contains(r0_id)) {
+        continue;
+      }
+
+      TVec<u8> in_r(cfg.bbrs.size(), 0);
+      TVec<u32> region{r0_id};
+      in_r[r0_id] = 1;
+      bool ok = true;
+      for (size_t k = 0; k < region.size() && ok; k++) {
+        for (auto succ : cfg.bbrs[region[k]].succ) {
+          if (succ == s_id || in_r[succ]) {
+            continue;
+          }
+          if (succ == p_id || succ == info.head || !info.contains(succ)) {
+            ok = false;
+            break;
+          }
+          in_r[succ] = 1;
+          region.push_back(succ);
+        }
+      }
+      if (!ok) {
+        continue;
+      }
+      for (auto b : region) {
+        for (auto pred : cfg.bbrs[b].pred) {
+          ok &= in_r[pred] || (b == r0_id && pred == p_id);
+        }
+      }
+      for (auto pred : cfg.bbrs[s_id].pred) {
+        ok &= in_r[pred];
+      }
+      if (!ok) {
+        continue;
+      }
+
+      for (auto b : region) {
+        auto term = cfg.bbrs[b].bb->get_terminator();
+        if (!term->is(fir::InstrType::BranchInstr) &&
+            !term->is(fir::InstrType::CondBranchInstr)) {
+          ok = false;
+          break;
+        }
+        for (auto instr : cfg.bbrs[b].bb->instructions) {
+          if (instr == term || is_pure_call(instr)) {
+            continue;
+          }
+          if (instr->pot_modifies_mem() || instr->has_pot_sideeffects() ||
+              instr->is_critical() || instr->Volatile || instr->Atomic) {
+            ok = false;
+          }
+        }
+      }
+      if (!ok) {
+        continue;
+      }
+
+      auto in_region = [&](fir::ValueR v) {
+        if (v.is_instr()) {
+          return in_r[cfg.get_bb_id(v.as_instr()->get_parent())] != 0;
+        }
+        if (v.is_bb_arg()) {
+          return in_r[cfg.get_bb_id(v.as_bb_arg()->get_parent())] != 0;
+        }
+        return false;
+      };
+      for (auto c : info.body_nodes) {
+        if (in_r[c]) {
+          continue;
+        }
+        for (auto instr : cfg.bbrs[c].bb->instructions) {
+          for (auto arg : instr->args) {
+            ok &= !in_region(arg);
+          }
+          for (u16 i = 0; i < instr->bbs.size(); i++) {
+            if (c == s_id && i == exit_edge) {
+              continue;
+            }
+            for (auto arg : instr->bbs[i].args) {
+              ok &= !in_region(arg);
+            }
+          }
+        }
+      }
+      if (!ok) {
+        continue;
+      }
+
+      if (!func.attribs.must_progress) {
+        for (auto &inner : loops->info) {
+          if (!in_r[inner.head]) {
+            continue;
+          }
+          ScalarEvo evo{cfg, inner};
+          TripCountAnalysis tc;
+          if (!tc.update(cfg, dom, inner, evo, true)) {
+            ok = false;
+            break;
+          }
+        }
+        if (!ok) {
+          continue;
+        }
+      }
+
+      TVec<fir::ValueR> exit_args{s_term->bbs[exit_edge].args.begin(),
+                                  s_term->bbs[exit_edge].args.end()};
+      TVec<fir::ValueR> entry_args{p_term->bbs[0].args.begin(),
+                                   p_term->bbs[0].args.end()};
+      auto e_bb = s_term->bbs[exit_edge].bb;
+      for (auto b : region) {
+        auto term = cfg.bbrs[b].bb->get_terminator();
+        for (u16 i = 0; i < term->bbs.size(); i++) {
+          if (term->bbs[i].bb == s_bb) {
+            term.replace_bb(i, e_bb, false);
+            for (auto a : exit_args) {
+              term.add_bb_arg(i, a);
+            }
+          }
+        }
+      }
+      s_term.replace_bb(exit_edge, r0_bb, false);
+      for (auto a : entry_args) {
+        s_term.add_bb_arg(exit_edge, a);
+      }
+      p_term.replace_bb(0, s_bb, false);
+      AnalysisManager::drop_memory(func);
+      return true;
+    }
+    return false;
+  }
+
   // returns whether anything was hoisted
   bool apply(fir::Context & /*unused*/, fir::Function &func, CFG &cfg,
              LoopInfo &info) {
+    if (sink_to_exit(func, cfg, AnalysisManager::dom(func), info)) {
+      // blocks are connected differently now
+      split_edges = true;
+      return true;
+    }
     if (cfg.bbrs[info.head].pred.size() != info.tails.size() + 1) {
       failure({.reason = "TODO: Cant apply licm without a preheader\n",
                .loc = cfg.bbrs[info.head].bb});
