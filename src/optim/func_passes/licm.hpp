@@ -311,13 +311,16 @@ class LICM final : public FunctionPass {
     return inside(taken ? 0 : 1);
   }
 
-  // The bytes a store, memset or memcpy with constant size writes, nullopt for
-  // anything else or if an operand changes in the loop.
+  // The bytes a store, memset, memcpy or the libc call of one of them (or
+  // strcpy) writes, nullopt for anything else or if an operand changes in the
+  // loop. A length that is not constant gives an unknown size (0). Memmove and
+  // strcat are not repeatable, they may read what they wrote the time before.
   static std::optional<MemLoc> hoistable_write_loc(const CFG &cfg,
                                                    const LoopInfo &info,
                                                    fir::Instr instr,
                                                    std::optional<MemLoc> &src) {
     using IT = fir::IntrinsicSubType;
+    using LF = fir::LibFunc;
     src = std::nullopt;
     if (instr->Volatile || instr->Atomic) {
       return std::nullopt;
@@ -327,33 +330,76 @@ class LICM final : public FunctionPass {
         return std::nullopt;
       }
     }
-    u64 size = 0;
-    if (instr->is(fir::InstrType::StoreInstr)) {
-      size = instr->args[1].get_type()->get_size();
-    } else if (instr->is(IT::Memset) || instr->is(IT::Memcpy)) {
-      if (!instr->args[2].is_constant() ||
-          !instr->args[2].as_constant()->is_int()) {
+    // nullopt for an empty or huge range, 0 if the length is not constant
+    auto bytes = [](fir::ValueR len, u64 elem) -> std::optional<u32> {
+      if (!len.is_constant() || !len.as_constant()->is_int()) {
+        return 0;
+      }
+      const i128 n = len.as_constant()->as_int();
+      if (n <= 0 || n * elem > UINT32_MAX) {
         return std::nullopt;
       }
+      return static_cast<u32>(n * elem);
+    };
+    auto loc_of = [](fir::ValueR ptr, u32 size) {
+      return MemLoc{.ptr = decompose_ptr(ptr), .size = size};
+    };
+    if (instr->is(fir::InstrType::StoreInstr)) {
+      const u64 size = instr->args[1].get_type()->get_size();
+      if (size == 0 || size > UINT32_MAX) {
+        return std::nullopt;
+      }
+      return loc_of(instr->args[0], static_cast<u32>(size));
+    }
+    if (instr->is(IT::Memset) || instr->is(IT::Memcpy)) {
       u64 elem = 1;
       if (instr->is(IT::Memset)) {
         elem = instr->args[1].get_type()->get_size();
       } else if (instr->extra_type.is_valid()) {
         elem = instr->extra_type->get_size();
       }
-      size = static_cast<u64>(instr->args[2].as_constant()->as_int()) * elem;
-      if (instr->is(IT::Memcpy)) {
-        src = MemLoc{.ptr = decompose_ptr(instr->args[1]),
-                     .size = static_cast<u32>(size)};
+      const auto size = bytes(instr->args[2], elem);
+      if (!size) {
+        return std::nullopt;
       }
-    } else {
-      return std::nullopt;
+      if (instr->is(IT::Memcpy)) {
+        src = loc_of(instr->args[1], *size);
+      }
+      return loc_of(instr->args[0], *size);
     }
-    if (size == 0 || size > UINT32_MAX) {
-      return std::nullopt;
+    const LF lf = libfunc_of(instr);
+    switch (lf) {
+      case LF::Memset:
+      case LF::MemsetChk:
+      case LF::Memcpy:
+      case LF::MemcpyChk: {
+        const auto size = bytes(instr->args[3], 1);
+        if (!size) {
+          return std::nullopt;
+        }
+        if (lf == LF::Memcpy || lf == LF::MemcpyChk) {
+          src = loc_of(instr->args[2], *size);
+        }
+        return loc_of(instr->args[1], *size);
+      }
+      case LF::Strcpy:
+      case LF::StrcpyChk:
+        src = loc_of(instr->args[2], 0);
+        return loc_of(instr->args[1], 0);
+      default:
+        return std::nullopt;
     }
-    return MemLoc{.ptr = decompose_ptr(instr->args[0]),
-                  .size = static_cast<u32>(size)};
+  }
+
+  static fir::LibFunc libfunc_of(fir::Instr instr) {
+    if (!instr->is(fir::InstrType::CallInstr) || instr->n_results() != 1) {
+      return fir::LibFunc::None;
+    }
+    auto callee = instr->get_arg(0);
+    if (!callee.is_constant() || !callee.as_constant()->is_func()) {
+      return fir::LibFunc::None;
+    }
+    return callee.as_constant()->as_func()->attribs.libfunc;
   }
 
   // A write of the same bytes on every iteration leaves the loop when it runs
@@ -361,10 +407,15 @@ class LICM final : public FunctionPass {
   // exit and the loop is entered unconditionally) and nothing else in the loop
   // touches those bytes except reads that come after it. Writes that overlap
   // each other leave together in their order when they are in one block.
+  // When the loop is entered through a conditional branch the writes go into a
+  // block of its own on the entry edge, made by split_entry.
+  template <typename SplitEntry>
   bool hoist_writes(fir::Function &func, const CFG &cfg, const Dominators &dom,
-                    const LoopInfo &info, fir::BasicBlock pre_header) {
-    if (!pre_header->get_terminator()->is(fir::InstrType::BranchInstr) ||
-        info.leaving_nodes.empty()) {
+                    const LoopInfo &info, fir::BasicBlock &pre_header,
+                    SplitEntry &&split_entry) {
+    if (info.leaving_nodes.empty() ||
+        !(pre_header->get_terminator()->is(fir::InstrType::BranchInstr) ||
+          pre_header->get_terminator()->is(fir::InstrType::CondBranchInstr))) {
       return false;
     }
     struct Candidate {
@@ -447,12 +498,22 @@ class LICM final : public FunctionPass {
         }
       }
     }
+    if (std::ranges::none_of(cands, [](const Candidate &c) { return c.alive; })) {
+      return false;
+    }
+    if (!pre_header->get_terminator()->is(fir::InstrType::BranchInstr)) {
+      pre_header = split_entry();
+    }
     fir::Builder b{pre_header};
     b.at_penultimate(pre_header);
     bool any = false;
     for (auto &c : cands) {
       if (c.alive) {
-        b.insert_copy(c.instr);
+        auto copy = b.insert_copy(c.instr);
+        // the libc calls return their destination
+        if (c.instr->is(fir::InstrType::CallInstr)) {
+          c.instr->replace_all_uses(copy.result());
+        }
         c.instr.destroy();
         any = true;
       }
@@ -690,8 +751,28 @@ class LICM final : public FunctionPass {
       return false;
     }
 
+    // the entry edge gets its own block, so what runs there only runs when
+    // the loop is entered
+    auto split_entry = [&]() {
+      auto header = cfg.bbrs[info.head].bb;
+      auto pre_term = pre_header->get_terminator();
+      u16 edge = pre_term.get_bb_id(header);
+      TVec<fir::ValueR> edge_args{pre_term->bbs[edge].args.begin(),
+                                  pre_term->bbs[edge].args.end()};
+      fir::Builder b{pre_header};
+      auto entry = b.append_bb();
+      b.at_end(entry);
+      auto br = b.build_branch(header);
+      for (auto arg : edge_args) {
+        br.add_bb_arg(0, arg);
+      }
+      pre_term.replace_bb(edge, entry, false);
+      split_edges = true;
+      return entry;
+    };
+
     // a division that runs on every entry of the loop still must not move in
-    // front of a guard, so the entry edge gets its own block
+    // front of a guard
     bool split_edge = false;
     if (pre_header->get_terminator()->is(fir::InstrType::CondBranchInstr) &&
         info.body_nodes.size() == 2 &&
@@ -706,27 +787,18 @@ class LICM final : public FunctionPass {
         }
       }
       if (has_div) {
-        auto header = cfg.bbrs[info.head].bb;
-        auto pre_term = pre_header->get_terminator();
-        u16 edge = pre_term.get_bb_id(header);
-        TVec<fir::ValueR> edge_args{pre_term->bbs[edge].args.begin(),
-                                    pre_term->bbs[edge].args.end()};
-        fir::Builder b{pre_header};
-        auto entry = b.append_bb();
-        b.at_end(entry);
-        auto br = b.build_branch(header);
-        for (auto arg : edge_args) {
-          br.add_bb_arg(0, arg);
-        }
-        pre_term.replace_bb(edge, entry, false);
-        pre_header = entry;
+        pre_header = split_entry();
         split_edge = true;
       }
     }
     split_edges |= split_edge;
 
-    const bool hoisted_writes =
-        hoist_writes(func, cfg, AnalysisManager::dom(func), info, pre_header);
+    const bool split_before = split_edges;
+    const bool hoisted_writes = hoist_writes(
+        func, cfg, AnalysisManager::dom(func), info, pre_header, split_entry);
+    if (split_edges && !split_before) {
+      return true;
+    }
     const bool reassociated = reassociate(cfg, info, pre_header);
     if (reassociated) {
       AnalysisManager::drop_memory(func);
@@ -926,7 +998,8 @@ class LICM final : public FunctionPass {
     // the hoisted instructions are new ones, and the cached accesses name the
     // values they replace
     AnalysisManager::drop_memory(func);
-    hoist_writes(func, cfg, AnalysisManager::dom(func), info, pre_header);
+    hoist_writes(func, cfg, AnalysisManager::dom(func), info, pre_header,
+                 split_entry);
     return true;
   }
 };
