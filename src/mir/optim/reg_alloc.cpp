@@ -407,6 +407,24 @@ bool handle_spill_addr_mode(FVec<MInstr> &bbm, size_t &instr_id,
     }
     a2 = MArgument::stack_slot(stack_slot_id, a2.ty);
     return true;
+  } else if (instr.is(X86Subtype::vpcmpeq) && instr.n_args == 3) {
+    auto &a0 = instr.args[0];
+    auto &a1 = instr.args[1];
+    auto &a2 = instr.args[2];
+    if (a0.isMem() || a1.isMem() || a2.isMem() ||
+        a0.uses_same_vreg(spill_vreg) ||
+        a1.uses_same_vreg(spill_vreg) == a2.uses_same_vreg(spill_vreg)) {
+      return false;
+    }
+    if (a1.uses_same_vreg(spill_vreg)) {
+      std::swap(a1, a2);
+    }
+    if (vec_lane_bits(a2.ty) != 0 && get_size(a2.ty) < 16) {
+      std::swap(a1, a2);
+      return false;
+    }
+    a2 = MArgument::stack_slot(stack_slot_id, a2.ty);
+    return true;
   } else if (instr.is(GArithSubtype::udiv) || instr.is(GArithSubtype::idiv) ||
              instr.is(GArithSubtype::umulh) || instr.is(GArithSubtype::smulh)) {
     auto &a3 = instr.args[3];
@@ -578,7 +596,8 @@ bool handle_spill_addr_mode(FVec<MInstr> &bbm, size_t &instr_id,
     }
     a0 = MArgument::stack_slot(stack_slot_id, a0.ty);
     return true;
-  } else if (!instr.is(X86Subtype::lea) && !instr.is(GVecSubtype::vXor)) {
+  } else if (!instr.is(X86Subtype::lea) && !instr.is(GVecSubtype::vXor) &&
+             !instr.is(X86Subtype::vpcmpeq)) {
     // lea needs a register destination and has no memory form for the address
     if (utils::verbose()) {
       fmt::println(">> try mem insert spill >> {}", instr);

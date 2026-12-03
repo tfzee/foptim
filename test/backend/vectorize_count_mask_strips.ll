@@ -11,7 +11,6 @@ target triple = "x86_64-unknown-linux-gnu"
 define i32 @cnt(ptr noundef %0, i32 noundef %1) #0 {
 ; CHECK: func cnt ($2: i64, $3: i32, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $rsp: i64 -= 64: i64
 ; CHECK-NEXT:    $r8: i64 = $rdi: i64
 ; CHECK-NEXT:    mov_sx($r9: i64, $esi: i32, )
 ; CHECK-NEXT:    $r10: i64 = 1: i64
@@ -19,113 +18,108 @@ define i32 @cnt(ptr noundef %0, i32 noundef %1) #0 {
 ; CHECK-NEXT:    cjmp_int_sgt($esi: i32, 0: i32, ) -> 5
 ; CHECK-NEXT:    jmp() -> 1
 ; CHECK-NEXT:  1:
-; CHECK-NEXT:    clear $ecx: i32
+; CHECK-NEXT:    clear $eax: i32
 ; CHECK-NEXT:    jmp() -> 2
 ; CHECK-NEXT:  2:
-; CHECK-NEXT:    $eax: i32 = $ecx: i32
 ; CHECK-NEXT:    vzeroupper()
-; CHECK-NEXT:    $rsp: i64 += 64: i64
 ; CHECK-NEXT:    ret($eax: i32, )
 ; CHECK-NEXT:  3:
-; CHECK-NEXT:    mov_zx($ecx: i32, [$r8 + $rax]: i8, )
-; CHECK-NEXT:    $dl: i8 = $cl: i8
+; CHECK-NEXT:    mov_zx($eax: i32, [$r8 + $rcx]: i8, )
+; CHECK-NEXT:    $dl: i8 = $al: i8
 ; CHECK-NEXT:    $dl: i8 -= 97: i8
-; CHECK-NEXT:    icmp_eq($cl: i8, $cl: i8, 32: i8, )
-; CHECK-NEXT:    mov_zx($ecx: i32, $cl: i8, )
+; CHECK-NEXT:    icmp_eq($al: i8, $al: i8, 32: i8, )
+; CHECK-NEXT:    mov_zx($eax: i32, $al: i8, )
 ; CHECK-NEXT:    $esi: i32 = 1: i32
-; CHECK-NEXT:    cmov_ult($ecx: i32, $esi: i32, $dl: i8, 26: i8, )
-; CHECK-NEXT:    $ecx: i32 += $edi: i32
-; CHECK-NEXT:    $rax: i64 += 1: i64
-; CHECK-NEXT:    $edi: i32 = $ecx: i32
-; CHECK-NEXT:    cjmp_int_slt($rax: i64, $r9: i64, ) -> 3
+; CHECK-NEXT:    cmov_ult($eax: i32, $esi: i32, $dl: i8, 26: i8, )
+; CHECK-NEXT:    $eax: i32 += $edi: i32
+; CHECK-NEXT:    $rcx: i64 += 1: i64
+; CHECK-NEXT:    $edi: i32 = $eax: i32
+; CHECK-NEXT:    cjmp_int_slt($rcx: i64, $r9: i64, ) -> 3
 ; CHECK-NEXT:    jmp() -> 4
 ; CHECK-NEXT:  4:
 ; CHECK-NEXT:    jmp() -> 2
 ; CHECK-NEXT:  5:
 ; CHECK-NEXT:    $rdx: i64 = $r10: i64
 ; CHECK-NEXT:    land2($rdx: i64, -32: i64, )
-; CHECK-NEXT:    clear $ymm7: i32x8
-; CHECK-NEXT:    $ymm8: i32x8 = [const_legalizeVec_cnt_0]: i32x8
+; CHECK-NEXT:    clear $ymm5: i32x8
+; CHECK-NEXT:    $ymm15: i8x32 = [const_legalizeVec_cnt_2]: i8x32
+; CHECK-NEXT:    $ymm6: i32x8 = [const_legalizeVec_cnt_0]: i32x8
 ; CHECK-NEXT:    clear $edi: i32
-; CHECK-NEXT:    clear $rax: i64
+; CHECK-NEXT:    clear $rcx: i64
 ; CHECK-NEXT:    cjmp_int_eq($rdx: i64, 0: i64, ) -> 3
 ; CHECK-NEXT:    jmp() -> 6
 ; CHECK-NEXT:  6:
-; CHECK-NEXT:    $ymm14: i32x8 = $ymm7: i32x8
-; CHECK-NEXT:    $ymm15: i32x8 = $ymm7: i32x8
-; CHECK-NEXT:    [$rbp + -32]: f64x4 = $ymm7: i32x8
-; CHECK-NEXT:    clear $rax: i64
-; CHECK-NEXT:    [$rbp + -64]: f64x4 = $ymm7: i32x8
+; CHECK-NEXT:    $ymm11: i32x8 = $ymm5: i32x8
+; CHECK-NEXT:    $ymm12: i32x8 = $ymm5: i32x8
+; CHECK-NEXT:    $ymm13: i32x8 = $ymm5: i32x8
+; CHECK-NEXT:    clear $rcx: i64
+; CHECK-NEXT:    $ymm14: i32x8 = $ymm5: i32x8
 ; CHECK-NEXT:    jmp() -> 7
 ; CHECK-NEXT:  7:
-; CHECK-NEXT:    $ymm0: i8x32 = [$r8 + $rax]: i8x32
-; CHECK-NEXT:    $ymm1: i8x32 = [const_legalizeVec_cnt_3]: i8x32
-; CHECK-NEXT:    $ymm1: i8x32 = $ymm0: i8x32 - $ymm1: i8x32
-; CHECK-NEXT:    $ymm2: i8x32 = [const_legalizeVec_cnt_2]: i8x32
-; CHECK-NEXT:    vUMin($ymm1: i8x32, $ymm2: i8x32, $ymm1: i8x32, )
-; CHECK-NEXT:    $ymm2: i8x32 = [const_legalizeVec_cnt_2]: i8x32
-; CHECK-NEXT:    vpcmpeq($ymm1: i8x32, $ymm1: i8x32, $ymm2: i8x32, )
-; CHECK-NEXT:    vpcmpeq($ymm9: i8x32, $ymm9: i8x32, $ymm9: i8x32, )
-; CHECK-NEXT:    $ymm3: i8x32 = $ymm1: i8x32 ^ $ymm9: i8x32
-; CHECK-NEXT:    $ymm1: i8x32 = [const_legalizeVec_cnt_1]: i8x32
-; CHECK-NEXT:    vpcmpeq($ymm0: i8x32, $ymm0: i8x32, $ymm1: i8x32, )
-; CHECK-NEXT:    vpabs($ymm1: i8x32, $ymm0: i8x32, )
-; CHECK-NEXT:    $xmm0: i8x16 = $ymm1: i8x32
-; CHECK-NEXT:    $mm2: i8x8 = $xmm0: i8x16
-; CHECK-NEXT:    mov_zx($ymm13: i32x8, $mm2: i8x8, )
-; CHECK-NEXT:    vpshuf($xmm0: i32x4, $xmm0: i32x4, 238: i8, )
-; CHECK-NEXT:    mov_zx($ymm12: i32x8, $mm0: i8x8, )
-; CHECK-NEXT:    vextract128($xmm1: i8x16, $ymm1: i8x32, 1: i8, )
-; CHECK-NEXT:    $mm0: i8x8 = $xmm1: i8x16
-; CHECK-NEXT:    mov_zx($ymm11: i32x8, $mm0: i8x8, )
-; CHECK-NEXT:    vpshuf($xmm0: i32x4, $xmm1: i32x4, 238: i8, )
-; CHECK-NEXT:    mov_zx($ymm10: i32x8, $mm0: i8x8, )
-; CHECK-NEXT:    vpcmpeq($ymm4: i32x8, $ymm4: i32x8, $ymm4: i32x8, )
+; CHECK-NEXT:    $ymm3: i8x32 = [$r8 + $rcx]: i8x32
+; CHECK-NEXT:    $ymm0: i8x32 = [const_legalizeVec_cnt_3]: i8x32
+; CHECK-NEXT:    $ymm0: i8x32 = $ymm3: i8x32 - $ymm0: i8x32
+; CHECK-NEXT:    vUMin($ymm0: i8x32, $ymm15: i8x32, $ymm0: i8x32, )
+; CHECK-NEXT:    vpcmpeq($ymm0: i8x32, $ymm0: i8x32, $ymm15: i8x32, )
+; CHECK-NEXT:    vpcmpeq($ymm2: i8x32, $ymm2: i8x32, $ymm2: i8x32, )
+; CHECK-NEXT:    $ymm4: i8x32 = $ymm0: i8x32 ^ $ymm2: i8x32
+; CHECK-NEXT:    $ymm0: i8x32 = [const_legalizeVec_cnt_1]: i8x32
+; CHECK-NEXT:    vpcmpeq($ymm0: i8x32, $ymm3: i8x32, $ymm0: i8x32, )
+; CHECK-NEXT:    vpabs($ymm0: i8x32, $ymm0: i8x32, )
+; CHECK-NEXT:    $xmm2: i8x16 = $ymm0: i8x32
+; CHECK-NEXT:    $mm3: i8x8 = $xmm2: i8x16
+; CHECK-NEXT:    mov_zx($ymm10: i32x8, $mm3: i8x8, )
+; CHECK-NEXT:    vpshuf($xmm2: i32x4, $xmm2: i32x4, 238: i8, )
+; CHECK-NEXT:    mov_zx($ymm9: i32x8, $mm2: i8x8, )
+; CHECK-NEXT:    vextract128($xmm2: i8x16, $ymm0: i8x32, 1: i8, )
+; CHECK-NEXT:    $mm0: i8x8 = $xmm2: i8x16
+; CHECK-NEXT:    mov_zx($ymm8: i32x8, $mm0: i8x8, )
+; CHECK-NEXT:    vpshuf($xmm0: i32x4, $xmm2: i32x4, 238: i8, )
+; CHECK-NEXT:    mov_zx($ymm7: i32x8, $mm0: i8x8, )
+; CHECK-NEXT:    vpcmpeq($ymm1: i32x8, $ymm1: i32x8, $ymm1: i32x8, )
 ; CHECK-NEXT:    clear $ymm0: i8x32
-; CHECK-NEXT:    vblendv($ymm2: i8x32, $ymm0: i8x32, $ymm4: i8x32, $ymm3: i8x32, )
-; CHECK-NEXT:    $xmm0: i8x16 = $ymm2: i8x32
-; CHECK-NEXT:    $mm1: i8x8 = $xmm0: i8x16
-; CHECK-NEXT:    mov_sx($ymm1: i32x8, $mm1: i8x8, )
-; CHECK-NEXT:    vpcmpeq($ymm1: i32x8, $ymm1: i32x8, $ymm7: i32x8, )
-; CHECK-NEXT:    $ymm6: i32x8 = $ymm1: i32x8 ^ $ymm4: i32x8
+; CHECK-NEXT:    vblendv($ymm0: i8x32, $ymm0: i8x32, $ymm1: i8x32, $ymm4: i8x32, )
+; CHECK-NEXT:    $xmm3: i8x16 = $ymm0: i8x32
+; CHECK-NEXT:    $mm2: i8x8 = $xmm3: i8x16
+; CHECK-NEXT:    mov_sx($ymm2: i32x8, $mm2: i8x8, )
+; CHECK-NEXT:    vpcmpeq($ymm2: i32x8, $ymm2: i32x8, $ymm5: i32x8, )
+; CHECK-NEXT:    $ymm4: i32x8 = $ymm2: i32x8 ^ $ymm1: i32x8
+; CHECK-NEXT:    vpshuf($xmm2: i32x4, $xmm3: i32x4, 238: i8, )
+; CHECK-NEXT:    mov_sx($ymm2: i32x8, $mm2: i8x8, )
+; CHECK-NEXT:    vpcmpeq($ymm2: i32x8, $ymm2: i32x8, $ymm5: i32x8, )
+; CHECK-NEXT:    $ymm3: i32x8 = $ymm2: i32x8 ^ $ymm1: i32x8
+; CHECK-NEXT:    vextract128($xmm0: i8x16, $ymm0: i8x32, 1: i8, )
+; CHECK-NEXT:    $mm2: i8x8 = $xmm0: i8x16
+; CHECK-NEXT:    mov_sx($ymm2: i32x8, $mm2: i8x8, )
+; CHECK-NEXT:    vpcmpeq($ymm2: i32x8, $ymm2: i32x8, $ymm5: i32x8, )
+; CHECK-NEXT:    $ymm2: i32x8 = $ymm2: i32x8 ^ $ymm1: i32x8
 ; CHECK-NEXT:    vpshuf($xmm0: i32x4, $xmm0: i32x4, 238: i8, )
 ; CHECK-NEXT:    mov_sx($ymm0: i32x8, $mm0: i8x8, )
-; CHECK-NEXT:    vpcmpeq($ymm0: i32x8, $ymm0: i32x8, $ymm7: i32x8, )
-; CHECK-NEXT:    $ymm5: i32x8 = $ymm0: i32x8 ^ $ymm4: i32x8
-; CHECK-NEXT:    vextract128($xmm0: i8x16, $ymm2: i8x32, 1: i8, )
-; CHECK-NEXT:    $mm1: i8x8 = $xmm0: i8x16
-; CHECK-NEXT:    mov_sx($ymm1: i32x8, $mm1: i8x8, )
-; CHECK-NEXT:    vpcmpeq($ymm1: i32x8, $ymm1: i32x8, $ymm7: i32x8, )
-; CHECK-NEXT:    $ymm1: i32x8 = $ymm1: i32x8 ^ $ymm4: i32x8
-; CHECK-NEXT:    vpshuf($xmm0: i32x4, $xmm0: i32x4, 238: i8, )
-; CHECK-NEXT:    mov_sx($ymm0: i32x8, $mm0: i8x8, )
-; CHECK-NEXT:    vpcmpeq($ymm0: i32x8, $ymm0: i32x8, $ymm7: i32x8, )
-; CHECK-NEXT:    $ymm3: i32x8 = $ymm0: i32x8 ^ $ymm4: i32x8
-; CHECK-NEXT:    vblendv($ymm0: i32x8, $ymm13: i32x8, $ymm8: i32x8, $ymm6: i32x8, )
-; CHECK-NEXT:    vblendv($ymm2: i32x8, $ymm12: i32x8, $ymm8: i32x8, $ymm5: i32x8, )
-; CHECK-NEXT:    vblendv($ymm1: i32x8, $ymm11: i32x8, $ymm8: i32x8, $ymm1: i32x8, )
-; CHECK-NEXT:    vblendv($ymm3: i32x8, $ymm10: i32x8, $ymm8: i32x8, $ymm3: i32x8, )
-; CHECK-NEXT:    $ymm14: i32x8 = $ymm0: i32x8 + $ymm14: i32x8
-; CHECK-NEXT:    $ymm2: i32x8 = $ymm2: i32x8 + [$rbp + -64]: f64x4
-; CHECK-NEXT:    $ymm15: i32x8 = $ymm1: i32x8 + $ymm15: i32x8
-; CHECK-NEXT:    $ymm0: i32x8 = $ymm3: i32x8 + [$rbp + -32]: f64x4
-; CHECK-NEXT:    $rax: i64 += 32: i64
-; CHECK-NEXT:    [$rbp + -32]: f64x4 = $ymm0: i32x8
-; CHECK-NEXT:    [$rbp + -64]: f64x4 = $ymm2: i32x8
-; CHECK-NEXT:    cjmp_int_ne($rax: i64, $rdx: i64, ) -> 7
+; CHECK-NEXT:    vpcmpeq($ymm0: i32x8, $ymm0: i32x8, $ymm5: i32x8, )
+; CHECK-NEXT:    $ymm0: i32x8 = $ymm0: i32x8 ^ $ymm1: i32x8
+; CHECK-NEXT:    vblendv($ymm4: i32x8, $ymm10: i32x8, $ymm6: i32x8, $ymm4: i32x8, )
+; CHECK-NEXT:    vblendv($ymm3: i32x8, $ymm9: i32x8, $ymm6: i32x8, $ymm3: i32x8, )
+; CHECK-NEXT:    vblendv($ymm1: i32x8, $ymm8: i32x8, $ymm6: i32x8, $ymm2: i32x8, )
+; CHECK-NEXT:    vblendv($ymm0: i32x8, $ymm7: i32x8, $ymm6: i32x8, $ymm0: i32x8, )
+; CHECK-NEXT:    $ymm11: i32x8 = $ymm4: i32x8 + $ymm11: i32x8
+; CHECK-NEXT:    $ymm14: i32x8 = $ymm3: i32x8 + $ymm14: i32x8
+; CHECK-NEXT:    $ymm12: i32x8 = $ymm1: i32x8 + $ymm12: i32x8
+; CHECK-NEXT:    $ymm13: i32x8 = $ymm0: i32x8 + $ymm13: i32x8
+; CHECK-NEXT:    $rcx: i64 += 32: i64
+; CHECK-NEXT:    cjmp_int_ne($rcx: i64, $rdx: i64, ) -> 7
 ; CHECK-NEXT:    jmp() -> 8
 ; CHECK-NEXT:  8:
-; CHECK-NEXT:    $ymm2: i32x8 = $ymm14: i32x8 + $ymm2: i32x8
-; CHECK-NEXT:    $ymm1: i32x8 = $ymm2: i32x8 + $ymm15: i32x8
-; CHECK-NEXT:    $ymm0: i32x8 = $ymm1: i32x8 + $ymm0: i32x8
-; CHECK-NEXT:    vextract128($xmm1: i32x4, $ymm0: i32x8, 1: i8, )
-; CHECK-NEXT:    $xmm0: i32x4 = $xmm1: i32x4 + $xmm0: i32x4
+; CHECK-NEXT:    $ymm2: i32x8 = $ymm11: i32x8 + $ymm14: i32x8
+; CHECK-NEXT:    $ymm1: i32x8 = $ymm2: i32x8 + $ymm12: i32x8
+; CHECK-NEXT:    $ymm1: i32x8 = $ymm1: i32x8 + $ymm13: i32x8
+; CHECK-NEXT:    vextract128($xmm0: i32x4, $ymm1: i32x8, 1: i8, )
+; CHECK-NEXT:    $xmm0: i32x4 = $xmm0: i32x4 + $xmm1: i32x4
 ; CHECK-NEXT:    vpshuf($xmm1: i32x4, $xmm0: i32x4, 238: i8, )
 ; CHECK-NEXT:    $xmm0: i32x4 = $xmm0: i32x4 + $xmm1: i32x4
 ; CHECK-NEXT:    vpshuf($xmm1: i32x4, $xmm0: i32x4, 85: i8, )
 ; CHECK-NEXT:    $xmm0: i32x4 = $xmm0: i32x4 + $xmm1: i32x4
 ; CHECK-NEXT:    vpextr($edi: i32, $xmm0: i32x4, 0: i8, )
-; CHECK-NEXT:    $ecx: i32 = $edi: i32
+; CHECK-NEXT:    $eax: i32 = $edi: i32
 ; CHECK-NEXT:    cjmp_int_eq($rdx: i64, $r10: i64, ) -> 2
 ; CHECK-NEXT:    jmp() -> 9
 ; CHECK-NEXT:  9:

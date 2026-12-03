@@ -698,7 +698,6 @@ void update_uses(const MInstr &instr, utils::BitSet<> &uses) {
         case X86Subtype::vpextr:
         case X86Subtype::vpinsr:
         case X86Subtype::vgatherq:
-        case X86Subtype::vpcmpeq:
         case X86Subtype::vpack:
         case X86Subtype::vpacks:
         case X86Subtype::pext:
@@ -718,6 +717,19 @@ void update_uses(const MInstr &instr, utils::BitSet<> &uses) {
         case X86Subtype::psra:
         case X86Subtype::pmuludq:
         case X86Subtype::padd:
+          if (!instr.args[0].isReg()) {
+            update_uses(instr.args[0], uses);
+          }
+          update_uses(instr.args[1], uses);
+          update_uses(instr.args[2], uses);
+          return;
+        case X86Subtype::vpcmpeq:
+          if (instr.args[1].isReg() && instr.args[1] == instr.args[2]) {
+            if (!instr.args[0].isReg()) {
+              update_uses(instr.args[0], uses);
+            }
+            return;
+          }
           if (!instr.args[0].isReg()) {
             update_uses(instr.args[0], uses);
           }
@@ -952,7 +964,9 @@ NextUseResult find_next_use(const FVec<MInstr> &instrs, size_t search_reg_id,
     }
     if (res.is_read) {
       auto instr = instrs[i];
-      if (instrs[i].is(GVecSubtype::vXor) && instr.args[1].isReg() &&
+      if ((instrs[i].is(GVecSubtype::vXor) ||
+           instrs[i].is(X86Subtype::vpcmpeq)) &&
+          instr.args[1].isReg() &&
           reg_to_uid(instr.args[1].reg) == search_reg_id &&
           instr.args[1] == instr.args[2]) {
         res.is_read = false;

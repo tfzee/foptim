@@ -41,29 +41,34 @@ time_cmd() {
 TEST_FOLDER="$HOME/programming/foptim_test"
 FOLDER="$HOME/programming/foptim"
 BUILD_DIR="$FOLDER/build"
-test_file="min.cpp"
-foptim="$BUILD_DIR/foptim_main"
-flags="-U__SIZEOF_INT128__ -std=c++26 -fno-stack-protector"
-test_linkdir="-I$TEST_FOLDER/test/CppPerformanceBenchmarks/ -I$TEST_FOLDER/test/embench/"
-compile_optim="-fno-exceptions -O3 -mllvm -disable-llvm-optzns -fno-stack-protector"
+TEST_FILE="$BUILD_DIR/min.cpp"
+LL_FILE="$BUILD_DIR/min.ll"
+OBJ_FILE="$BUILD_DIR/min.o"
+OUT_FILE="$BUILD_DIR/min.out"
+GCC_FILE="$BUILD_DIR/clang_min.out"
+CLANG_FILE="$BUILD_DIR/gcc_min.out"
+FOPTIM="$BUILD_DIR/foptim_main"
+FLAGS="-U__SIZEOF_INT128__ -std=c++26 -fno-stack-protector"
+TEST_LINKDIR="-I$TEST_FOLDER/src/CppPerformanceBenchmarks/ -I$TEST_FOLDER/src/embench/"
+COMPILE_OPTIM="-fno-exceptions -O3 -mllvm -disable-llvm-optzns -fno-stack-protector"
 
 UNINTERESTING=1  # cvise discards these
 INTERESTING=0    # cvise keeps these
 
-clang++ $compile_optim $flags $test_linkdir "$test_file" -o min.ll -S -emit-llvm \
+clang++ $COMPILE_OPTIM $FLAGS $TEST_LINKDIR "$TEST_FILE" -o "$LL_FILE" -S -emit-llvm \
   || exit $UNINTERESTING
 
-clang++ -static-libstdc++ -O3 $flags $test_linkdir "$test_file" \
+clang++ -static-libstdc++ -O3 $FLAGS $TEST_LINKDIR "$TEST_FILE" \
   -Werror=return-type -Werror=uninitialized -Wall -Wextra \
-  -o clang_min.out 2>/dev/null || exit $UNINTERESTING
+  -o "$CLANG_FILE" 2>/dev/null || exit $UNINTERESTING
 
-g++ -static-libstdc++ -O0 $flags $test_linkdir "$test_file" \
+g++ -static-libstdc++ -O0 $FLAGS $TEST_LINKDIR "$TEST_FILE" \
   -Werror=return-type -Werror=uninitialized -Wall -Wextra \
-  -o gcc_min.out 2>/dev/null || exit $UNINTERESTING
+  -o "$GCC_FILE" 2>/dev/null || exit $UNINTERESTING
 
 
 echo "CompileClang"
-time_cmd time_clang clang++ -O3 $flags min.ll -c -o /dev/null 2>/dev/null 
+time_cmd time_clang clang++ -O3 $FLAGS "$LL_FILE" -c -o /dev/null 2>/dev/null 
 
 # clang++ -static-libstdc++ -O3 $flags $test_linkdir "$test_file" \
 #   -Werror=return-type -Werror=uninitialized -Wall -Wextra \
@@ -71,20 +76,20 @@ time_cmd time_clang clang++ -O3 $flags min.ll -c -o /dev/null 2>/dev/null
 
 
 echo "COMPILE"
-time_cmd time_foptim timeout 30s $foptim --cconffile "$FOLDER/src/testconf.toml" min.ll min.o \
+time_cmd time_foptim timeout 30s $FOPTIM --cconffile "$FOLDER/src/testconf.toml" "$LL_FILE" "$OBJ_FILE" \
   || exit $INTERESTING
 
 echo "LINK"
-clang++ min.o -o min.out -static-libstdc++ \
+clang++ "$OBJ_FILE" -o "$OUT_FILE" -static-libstdc++ \
   || exit $UNINTERESTING
 
 
 echo "M"
 echo "C"
 echo "G"
-OUT_got=$(timeout 30s ./min.out 2>&1); stats_got=$?
-OUT_exp=$(./clang_min.out 2>&1);  stats_exp=$?
-OUT_exp2=$(./gcc_min.out 2>&1);   stats_exp2=$?
+OUT_got=$(timeout 30s "$OUT_FILE" 2>&1); stats_got=$?
+OUT_exp=$($CLANG_FILE 2>&1);  stats_exp=$?
+OUT_exp2=$($GCC_FILE 2>&1);   stats_exp2=$?
 
 echo $OUT_got
 echo $stats_got
