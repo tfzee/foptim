@@ -392,6 +392,17 @@ bool handle_spill_addr_mode(FVec<MInstr> &bbm, size_t &instr_id,
           get_size(a0.ty) > get_size(a1.ty)) {
         return false;
       }
+      // a narrow register destination is written whole by a zero extending
+      // load, a narrow mov would keep its upper bits
+      if (instr.is(GBaseSubtype::mov) && a0.isReg() && a0.reg.is_gor_reg() &&
+          (a0.ty == Type::Int8 || a0.ty == Type::Int16)) {
+        a1 = MArgument::stack_slot(stack_slot_id, a0.ty);
+        a0.ty = Type::Int32;
+        a0.reg = a0.reg.retype(Type::Int32);
+        instr.bop = GOpcode::GConv;
+        instr.sop = static_cast<u32>(GConvSubtype::mov_zx);
+        return true;
+      }
       a1 = MArgument::stack_slot(stack_slot_id,
                                  a0.ty == Type::INVALID ? a1.ty : a0.ty);
       return true;
@@ -706,6 +717,11 @@ void handle_spill_move(FVec<MInstr> &bbm, size_t &instr_id, VReg spill_vreg,
       insert_loc--;
     }
     MInstr reload{GBaseSubtype::mov, MArgument{new_vreg, spill_type}, home};
+    if (spill_type == Type::Int8 || spill_type == Type::Int16) {
+      reload.bop = GOpcode::GConv;
+      reload.sop = static_cast<u32>(GConvSubtype::mov_zx);
+      reload.args[0] = MArgument{new_vreg.retype(Type::Int32), Type::Int32};
+    }
     if (remat != nullptr) {
       reload = *remat;
       for (size_t k = 0; k < reload.n_args; k++) {

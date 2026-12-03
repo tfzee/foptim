@@ -30,15 +30,15 @@ define i64 @big(ptr noundef %0, i64 noundef %1, ptr noundef %2) #0 {
 ; CHECK-NEXT:    %18: i64 = IntAdd(%14, %17){} NUses:1
 ; CHECK-NEXT:    %19: i64 = Store(%9, %18){} NUses:0
 ; CHECK-NEXT:    %20: i1 = IntSGT(%14, 1000:i64){} NUses:1
-; CHECK-NEXT:    %21: () = CondBranch<bb4(), bb5(%14)>(%20){} NUses:0
+; CHECK-NEXT:    %21: i64 = IntAdd(%7, 1:i64){NSW; } NUses:2
+; CHECK-NEXT:    %22: () = CondBranch<bb4(), bb5(%14)>(%20){} NUses:0
 ; CHECK-NEXT:  bb4():
-; CHECK-NEXT:    %22: i64 = Load(%0){} NUses:1
-; CHECK-NEXT:    %23: i64 = IntSub(%14, %22){} NUses:1
-; CHECK-NEXT:    %24: () = Branch<bb5(%23)>(){} NUses:0
-; CHECK-NEXT:  bb5(%25{}: i64):
-; CHECK-NEXT:    %26: i64 = IntAdd(%7, 1:i64){NSW; } NUses:2
-; CHECK-NEXT:    %27: i1 = IntSLT(%26, %1){} NUses:1
-; CHECK-NEXT:    %28: () = CondBranch<bb3(%25, %26), bb6(%25)>(%27){} NUses:0
+; CHECK-NEXT:    %23: i64 = Load(%0){} NUses:1
+; CHECK-NEXT:    %24: i64 = IntSub(%14, %23){} NUses:1
+; CHECK-NEXT:    %25: () = Branch<bb5(%24)>(){} NUses:0
+; CHECK-NEXT:  bb5(%26{}: i64):
+; CHECK-NEXT:    %27: i1 = IntSLT(%21, %1){} NUses:1
+; CHECK-NEXT:    %28: () = CondBranch<bb3(%26, %21), bb6(%26)>(%27){} NUses:0
 ; CHECK-NEXT:  bb2():
 ; CHECK-NEXT:    %29: i1 = IntSGT(%1, 0:i64){} NUses:1
 ; CHECK-NEXT:    %30: () = CondBranch<bb3(0:i64, 0:i64), bb6(0:i64)>(%29){} NUses:0

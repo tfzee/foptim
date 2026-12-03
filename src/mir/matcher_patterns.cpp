@@ -2034,7 +2034,7 @@ void arith_rules(RuleSet &rules) {
       return false;
     }
     // fmt::println("{}", consti_val);
-    constexpr u32 MAX_SIZE = 3;
+    constexpr u32 MAX_SIZE = 1;
     i128 multi_needed[MAX_SIZE + 1];
     u32 multi_index = 0;
 

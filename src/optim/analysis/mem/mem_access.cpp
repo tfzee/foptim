@@ -80,7 +80,8 @@ bool linearize(fir::ValueR v, i64 mult, Linear &lin, u32 depth) {
   if (depth < MaxLinearDepth && v.is_instr() && is_i64(v)) {
     auto i = v.as_instr();
     i64 k = 0;
-    if (i->is(fir::BinaryInstrSubType::IntAdd)) {
+    if (i->is(fir::BinaryInstrSubType::IntAdd) ||
+        (i->is(fir::BinaryInstrSubType::Or) && i->Disjoint != 0)) {
       const Linear saved = lin;
       if (linearize(i->args[0], mult, lin, depth + 1) &&
           linearize(i->args[1], mult, lin, depth + 1)) {

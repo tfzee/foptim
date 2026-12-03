@@ -23,6 +23,48 @@ fir::ValueR int_const_like(fir::Context &ctx, fir::TypeR ty, i128 v) {
   return fir::ValueR{ctx->get_constant_value(std::move(members), ty)};
 }
 
+// number of leading bits of v that equal its sign bit (at least 1), 0 when
+// nothing is known, only looks through a few operations
+u32 num_sign_bits(fir::ValueR v, u32 depth = 0) {
+  if (!v.get_type()->is_int()) {
+    return 0;
+  }
+  const u32 bw = v.get_type()->get_bitwidth();
+  if (v.is_constant_int()) {
+    const APInt val = v.as_constant()->as_apint_resized(bw);
+    return val.is_neg() ? (~val).clz() : val.clz();
+  }
+  if (!v.is_instr() || depth > 6 || !v.as_instr()->has_one_result()) {
+    return 0;
+  }
+  auto i = v.as_instr();
+  if (i->is(fir::InstrType::SExt)) {
+    return bw - i->args[0].get_type()->get_bitwidth() + 1;
+  }
+  if (i->is(fir::InstrType::ZExt)) {
+    return bw - i->args[0].get_type()->get_bitwidth();
+  }
+  if (!i->is(fir::InstrType::BinaryInstr)) {
+    return 0;
+  }
+  const auto sub = static_cast<fir::BinaryInstrSubType>(i->subtype);
+  if (sub != fir::BinaryInstrSubType::IntAdd &&
+      sub != fir::BinaryInstrSubType::IntSub &&
+      sub != fir::BinaryInstrSubType::IntMul) {
+    return 0;
+  }
+  const u32 a = num_sign_bits(i->args[0], depth + 1);
+  const u32 b = num_sign_bits(i->args[1], depth + 1);
+  if (a == 0 || b == 0) {
+    return 0;
+  }
+  if (sub == fir::BinaryInstrSubType::IntMul) {
+    const u32 sig = (bw - a + 1) + (bw - b + 1);
+    return sig >= bw ? 0 : bw - sig + 1;
+  }
+  return std::min(a, b) > 1 ? std::min(a, b) - 1 : 0;
+}
+
 // and(lo <= x, x <= hi) of two compares of the same value with constants is
 // one unsigned compare (x - lo) u< hi - lo + 1
 bool simplify_range_and(fir::Instr instr, fir::Context &ctx,
@@ -970,6 +1012,38 @@ static bool simplify_binary_impl(fir::Instr instr, fir::BasicBlock /*bb*/,
         mul->args[1] == instr->args[1] && !instr->args[1].is_constant_int(0)) {
       push_all_uses(worklist, instr);
       instr->replace_all_uses(mul->args[0]);
+      instr.destroy();
+      return true;
+    }
+  }
+
+  // x >>s c on i64 where x fits 32 bits and only a narrow result is used is
+  // done in 32 bits, the multiplies feeding it become 32 bit too
+  if (instr->is(fir::BinaryInstrSubType::AShr) &&
+      instr->result_type()->is_int() &&
+      instr->result_type()->get_bitwidth() == 64 &&
+      instr->args[1].is_constant_int() && instr->args[0].is_instr() &&
+      instr->args[1].as_constant()->as_apint_resized(64).ult(
+          APInt(64, u64{32})) &&
+      num_sign_bits(instr->args[0]) >= 33 && instr->get_n_uses() > 0) {
+    bool only_narrow_users = true;
+    for (auto &use : *instr.result().get_uses()) {
+      only_narrow_users &= use.user->is(fir::InstrType::ITrunc) &&
+                           use.user.result_type()->get_bitwidth() <= 32;
+    }
+    if (only_narrow_users) {
+      fir::Builder b{instr};
+      auto i32 = ctx->get_int_type(32);
+      auto narrow = b.build_itrunc(instr->args[0], i32);
+      auto amount = fir::ValueR{ctx->get_constant_int(
+          instr->args[1].as_constant()->as_apint_resized(32))};
+      auto shifted = b.build_ashr(narrow, amount);
+      auto res = b.build_sext(shifted, instr.result_type());
+      push_instr(worklist, narrow);
+      push_instr(worklist, shifted);
+      push_instr(worklist, res);
+      push_all_uses(worklist, instr);
+      instr->replace_all_uses(res);
       instr.destroy();
       return true;
     }

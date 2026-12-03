@@ -275,6 +275,13 @@ i64 loop_benefit(const Plan &plan, u32 vf, const Features &features,
         l.blocks[n.block].mask_bits != 0;
     double c = masked ? masked_access_cost(n, pl[i], features)
                       : node_vec_cost(n, pl[i], features);
+    if (n.kind == NodeKind::Load && n.group_stride > 1) {
+      c = tput(cm::OpKind::CrossShuffle, n.type->get_bitwidth(), vf);
+      if (n.group_first) {
+        c +=
+            tput(cm::OpKind::Load, n.type->get_bitwidth(), vf * n.group_stride);
+      }
+    }
     // a part of a wide source that is not loaded in parts needs a shuffle
     if (n.kind == NodeKind::Widen) {
       const u32 src = l.node_of.at(n.value.as_instr()->args[0]);
@@ -572,6 +579,87 @@ bool load_in_object(ScalarEvo &evo, const LoopData &l, fir::Instr load) {
   const i128 last = bounds->offset + (*l.const_trip - 1) * step +
                     static_cast<i128>(load->result_type()->get_size());
   return bounds->offset >= 0 && last <= bounds->size;
+}
+
+// Loads that step over records of several elements are read by one wide load
+// per record (PlanNode::group_stride). A group has to read every element of
+// the record, sit in a block that runs every iteration, and nothing may write
+// memory between its first and its last load, so the wide load can stand where
+// the first member is. The group is one access over the whole record for the
+// dependence checks.
+bool form_load_groups(Plan &plan, LoopData &l, ScalarEvo &evo) {
+  const u32 n_nodes = static_cast<u32>(plan.nodes.size());
+  TVec<bool> done(n_nodes, false);
+  for (u32 i = 0; i < n_nodes; i++) {
+    const auto &first = plan.nodes[i];
+    if (first.kind != NodeKind::Load || first.group_stride <= 1 || done[i]) {
+      continue;
+    }
+    const u32 stride = first.group_stride;
+    const u32 size = first.type->get_size();
+    const auto shape0 = decompose_ptr(first.value.as_instr()->args[0]);
+    TVec<u32> members;
+    TVec<i64> offsets;
+    for (u32 j = i; j < n_nodes; j++) {
+      const auto &m = plan.nodes[j];
+      if (m.kind != NodeKind::Load || m.group_stride != stride ||
+          m.type != first.type || m.block != first.block) {
+        continue;
+      }
+      const auto shape = decompose_ptr(m.value.as_instr()->args[0]);
+      if (!shape.same_base(shape0) || !shape.same_terms(shape0)) {
+        continue;
+      }
+      members.push_back(j);
+      offsets.push_back(shape.offset);
+    }
+    if (members.size() != stride || !l.early_exits.empty() ||
+        !l.blocks[first.block].always) {
+      return false;
+    }
+    const i64 lo_off = *std::ranges::min_element(offsets);
+    TVec<bool> seen(stride, false);
+    u32 base_member = 0;
+    for (u32 k = 0; k < stride; k++) {
+      const i64 d = offsets[k] - lo_off;
+      if (d % size != 0 || d / size >= stride ||
+          seen[static_cast<size_t>(d / size)]) {
+        return false;
+      }
+      seen[static_cast<size_t>(d / size)] = true;
+      plan.nodes[members[k]].group_member = static_cast<u32>(d / size);
+      if (d == 0) {
+        base_member = k;
+      }
+    }
+    auto bb = l.blocks[first.block].bb;
+    const u64 first_pos = bb->get_instr_id(first.value.as_instr());
+    u64 last_pos = first_pos;
+    for (const u32 m : members) {
+      last_pos =
+          std::max(last_pos, bb->get_instr_id(plan.nodes[m].value.as_instr()));
+    }
+    // TODO: ask the alias analysis instead of rejecting every write
+    for (u64 k = first_pos; k <= last_pos; k++) {
+      const auto instr = bb->instructions[k];
+      if (instr->has_pot_sideeffects() || instr->pot_modifies_mem()) {
+        return false;
+      }
+    }
+    for (const u32 m : members) {
+      done[m] = true;
+      plan.nodes[m].group_leader = i;
+    }
+    plan.nodes[i].group_first = true;
+    plan.nodes[i].group_first_member = plan.nodes[i].group_member;
+    l.accesses.push_back(
+        {.instr = first.value.as_instr(),
+         .addr = evo.get(
+             plan.nodes[members[base_member]].value.as_instr()->args[0]),
+         .size = size * stride,
+         .is_store = false});
+  }
+  return true;
 }
 
 bool build_loop_plan(PlanEnv &env, LoopInfo &loop, ScalarEvo &evo, Plan &plan) {
@@ -1143,11 +1231,14 @@ bool build_loop_plan(PlanEnv &env, LoopInfo &loop, ScalarEvo &evo, Plan &plan) {
             !load_in_object(evo, l, instr)) {
           return reject(__LINE__, instr);
         }
-        l.accesses.push_back(
-            {.instr = instr,
-             .addr = evo.get(instr->args[0]),
-             .size = n.type->get_size(),
-             .is_store = instr->is(fir::InstrType::StoreInstr)});
+        // a group is one access over the whole record, see form_load_groups
+        if (n.group_stride == 1) {
+          l.accesses.push_back(
+              {.instr = instr,
+               .addr = evo.get(instr->args[0]),
+               .size = n.type->get_size(),
+               .is_store = instr->is(fir::InstrType::StoreInstr)});
+        }
         l.n_vector_ops++;
       } else if (vector_operand) {
         if (!has_loop_recipe || !recipe->match_loop(mc, instr, n)) {
@@ -1177,6 +1268,9 @@ bool build_loop_plan(PlanEnv &env, LoopInfo &loop, ScalarEvo &evo, Plan &plan) {
     }
   }
   (void)n_instrs_total;
+  if (!form_load_groups(plan, l, evo)) {
+    return reject(__LINE__);
+  }
   for (const auto &ee : l.early_exits) {
     // the exit condition has to be a mask of the lanes that leave
     const auto eb = edge_cond_bits(l.blocks[ee.block]);
@@ -1498,6 +1592,10 @@ bool assign_part_lanes(const Plan &plan, u32 vf, const Features &features,
       return false;
     }
     pl[i] = natural(bits);
+    if (n.kind == NodeKind::Load && n.group_stride > 1 &&
+        (pl[i] != vf || vf * n.group_stride * bits > reg_bits)) {
+      return false;
+    }
     const bool instr = n.value.is_instr();
     if (n.kind == NodeKind::Store) {
       // the parts of the stored value
@@ -1609,12 +1707,12 @@ bool assign_part_lanes(const Plan &plan, u32 vf, const Features &features,
       }
     }
   }
-  // a truncation only feeds stores, anything else would have to combine its
-  // partial results
+  // a truncation that is more than one part only feeds stores, anything else
+  // would have to combine its partial results
   for (u32 i = 0; i < n_nodes; i++) {
     const auto &n = plan.nodes[i];
     if (n.kind != NodeKind::ITrunc ||
-        pl[i] != pl[node_of(n.value.as_instr()->args[0])]) {
+        pl[i] != pl[node_of(n.value.as_instr()->args[0])] || pl[i] == vf) {
       continue;
     }
     for (const auto &u : n.value.as_instr()->uses) {

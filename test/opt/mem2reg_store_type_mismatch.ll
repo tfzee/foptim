@@ -6,17 +6,16 @@ define double @f(i1 %c) {
 ; CHECK-LABEL: func f<CC: C, LINK: external, > Uses: 0
 ; CHECK-NEXT:{
 ; CHECK-NEXT:  bb0(%0{}: i1):
-; CHECK-NEXT:    %1: ptr = Alloca(8:i32){extTy: f64; } NUses:2
+; CHECK-NEXT:    %1: ptr = Alloca(8:i32){extTy: f64; } NUses:1
 ; CHECK-NEXT:    %2: ptr = Alloca(8:i32){extTy: i64; } NUses:1
-; CHECK-NEXT:    %3: () = CondBranch<bb1(), bb2()>(%0){} NUses:0
+; CHECK-NEXT:    %3: f64 = Load(%1){} NUses:0
+; CHECK-NEXT:    %4: () = CondBranch<bb1(), bb2()>(%0){} NUses:0
 ; CHECK-NEXT:  bb1():
-; CHECK-NEXT:    %4: i64 = Load(%2){} NUses:0
-; CHECK-NEXT:    %5: f64 = BITCAST(0:i64){} NUses:1
-; CHECK-NEXT:    %6: f64 = Load(%1){} NUses:0
-; CHECK-NEXT:    %7: f64 = Return(%5){} NUses:0
+; CHECK-NEXT:    %5: i64 = Load(%2){} NUses:0
+; CHECK-NEXT:    %6: f64 = BITCAST(0:i64){} NUses:1
+; CHECK-NEXT:    %7: f64 = Return(%6){} NUses:0
 ; CHECK-NEXT:  bb2():
-; CHECK-NEXT:    %8: f64 = Load(%1){} NUses:0
-; CHECK-NEXT:    %9: f64 = Return(0:f64){} NUses:0
+; CHECK-NEXT:    %8: f64 = Return(0:f64){} NUses:0
 ; CHECK-NEXT:}
   %1 = alloca double, align 8
   %2 = alloca i64, align 8

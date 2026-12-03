@@ -247,6 +247,8 @@ enum class LaneSpace : u8 {
 
 // Bundle nodes only record the shape, loop plans use it to tell vector values
 // from scalar ones.
+inline constexpr u32 MaxGroupStride = 8;
+
 enum class LaneShape : u8 {
   Uniform,
   Consecutive,
@@ -341,6 +343,17 @@ struct PlanNode {
   bool assoc = false;
   // loops: index into LoopData::blocks
   u32 block = 0;
+  // loops, load: elements of the record the lanes step over (the load is
+  // member group_member of a group that reads whole records with one wide
+  // load), 1 for a plain unit stride access
+  u32 group_stride = 1;
+  u32 group_member = 0;
+  // the first load of the group in program order emits the wide load
+  bool group_first = false;
+  // the record member that group_first starts at
+  u32 group_first_member = 0;
+  // node of the first load of the group
+  u32 group_leader = 0;
 };
 
 // Edge leaving block from through successor slot slot of its terminator.

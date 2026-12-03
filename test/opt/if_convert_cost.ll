@@ -66,16 +66,13 @@ define double @carried_div(ptr %p, i32 %n, double %t) {
 ; CHECK-NEXT:    %10: ptr = PtrAdd(%0, %9){} NUses:1
 ; CHECK-NEXT:    %11: f64 = Load(%10){} NUses:2
 ; CHECK-NEXT:    %12: i1 = FloatOLT(%11, %2){} NUses:1
-; CHECK-NEXT:    %13: () = CondBranch<bb4(), bb5()>(%12){} NUses:0
+; CHECK-NEXT:    %13: i32 = IntAdd(%4, 1:i32){NSW; } NUses:2
+; CHECK-NEXT:    %14: () = CondBranch<bb4(), bb1(%13, %5)>(%12){} NUses:0
 ; CHECK-NEXT:  bb3():
-; CHECK-NEXT:    %14: f64 = Return(%5){} NUses:0
+; CHECK-NEXT:    %15: f64 = Return(%5){} NUses:0
 ; CHECK-NEXT:  bb4():
-; CHECK-NEXT:    %15: f64 = FloatDiv(%5, %11){} NUses:1
-; CHECK-NEXT:    %16: i32 = IntAdd(%4, 1:i32){NSW; } NUses:1
-; CHECK-NEXT:    %17: () = Branch<bb1(%16, %15)>(){} NUses:0
-; CHECK-NEXT:  bb5():
-; CHECK-NEXT:    %18: i32 = IntAdd(%4, 1:i32){NSW; } NUses:1
-; CHECK-NEXT:    %19: () = Branch<bb1(%18, %5)>(){} NUses:0
+; CHECK-NEXT:    %16: f64 = FloatDiv(%5, %11){} NUses:1
+; CHECK-NEXT:    %17: () = Branch<bb1(%13, %16)>(){} NUses:0
 ; CHECK-NEXT:}
 entry:
   br label %head
@@ -116,14 +113,13 @@ define i32 @carried_short(ptr %p, i32 %n) {
 ; CHECK-NEXT:    %9: ptr = PtrAdd(%0, %8){} NUses:1
 ; CHECK-NEXT:    %10: i32 = Load(%9){} NUses:2
 ; CHECK-NEXT:    %11: i1 = IntSLT(%10, 0:i32){} NUses:2
-; CHECK-NEXT:    %12: i32 = IntAdd(%4, %10){} NUses:1
-; CHECK-NEXT:    %13: i32 = IntAdd(%3, 1:i32){NSW; } NUses:1
-; CHECK-NEXT:    %14: i32 = IntAdd(%3, 1:i32){NSW; } NUses:1
-; CHECK-NEXT:    %15: i32 = Select(%11, %13, %14){} NUses:1
-; CHECK-NEXT:    %16: i32 = Select(%11, %12, %4){} NUses:1
-; CHECK-NEXT:    %17: () = Branch<bb1(%15, %16)>(){} NUses:0
+; CHECK-NEXT:    %12: i32 = IntAdd(%3, 1:i32){NSW; } NUses:2
+; CHECK-NEXT:    %13: i32 = IntAdd(%4, %10){} NUses:1
+; CHECK-NEXT:    %14: i32 = Select(%11, %12, %12){} NUses:1
+; CHECK-NEXT:    %15: i32 = Select(%11, %13, %4){} NUses:1
+; CHECK-NEXT:    %16: () = Branch<bb1(%14, %15)>(){} NUses:0
 ; CHECK-NEXT:  bb3():
-; CHECK-NEXT:    %18: i32 = Return(%4){} NUses:0
+; CHECK-NEXT:    %17: i32 = Return(%4){} NUses:0
 ; CHECK-NEXT:}
 entry:
   br label %head

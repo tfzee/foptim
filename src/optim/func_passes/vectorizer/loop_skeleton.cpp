@@ -584,6 +584,40 @@ LoopBlocks emit_loop(fir::Context &ctx, Plan &plan) {
         }
         case NodeKind::Load: {
           const auto ptr = vm.at(instr->args[0]);
+          if (n.group_stride > 1) {
+            if (!n.group_first) {
+              // the first member emitted the lanes of all of them
+              break;
+            }
+            const u32 stride = n.group_stride;
+            const u32 elem = n.type->get_size();
+            const auto wide_ty = vec_ty(n.type, lanes * stride);
+            // the wide load starts at member 0 of the record
+            const auto start = b.build_ptr_add(
+                ptr, fir::ValueR{ctx->get_constant_int(
+                         -static_cast<i64>(n.group_first_member) * elem, 64)});
+            const auto wide = b.build_load(wide_ty, start, false, false);
+            for (u32 j = 0; j < plan.nodes.size(); j++) {
+              const auto &m = plan.nodes[j];
+              if (m.kind != NodeKind::Load || m.group_stride <= 1 ||
+                  m.group_leader != n.group_leader) {
+                continue;
+              }
+              // lane i of member k is element k + i * stride of the record run
+              IRVec<fir::ConstantValueR> mask;
+              for (u32 lane = 0; lane < lanes; lane++) {
+                mask.push_back(ctx->get_constant_int(
+                    static_cast<i64>(m.group_member + lane * stride), 32));
+              }
+              const auto mask_v = fir::ValueR{ctx->get_constant_value(
+                  std::move(mask),
+                  ctx->get_vec_type(ctx->get_int_type(32), lanes))};
+              vp[m.value] = {b.build_vector_op(wide, wide, mask_v,
+                                               vec_ty(m.type, lanes),
+                                               fir::VectorISubType::Shuffle)};
+            }
+            break;
+          }
           Parts res;
           for (u32 p = 0; p < n_parts; p++) {
             const auto addr = part_addr(ptr, p, lanes, n.type->get_size());

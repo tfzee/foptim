@@ -205,13 +205,8 @@ define i32 @mul_i32_32(i32 %x) {
 define i32 @mul_i32_33(i32 %x) {
 ; CHECK: func mul_i32_33 ($2: i32, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    lea($rax: i64, [$rdi*8 + 0]: i64, )
-; CHECK-NEXT:    $rcx: i64 = $rdi: i64
-; CHECK-NEXT:    shl2($rcx: i64, 5: i64, )
-; CHECK-NEXT:    $rax: i64 += $rcx: i64
-; CHECK-NEXT:    lea($rcx: i64, [$rdi*8 + 0]: i64, )
-; CHECK-NEXT:    $rcx: i64 -= $rdi: i64
-; CHECK-NEXT:    $rax: i64 -= $rcx: i64
+; CHECK-NEXT:    $eax: i32 = $edi: i32
+; CHECK-NEXT:    $eax: i32 *= 33: i32
 ; CHECK-NEXT:    ret($eax: i32, )
   %res = mul i32 %x, 33
   ret i32 %res
@@ -242,13 +237,8 @@ define i32 @mul_i32_64(i32 %x) {
 define i32 @mul_i32_65(i32 %x) {
 ; CHECK: func mul_i32_65 ($2: i32, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    lea($rax: i64, [$rdi*8 + 0]: i64, )
-; CHECK-NEXT:    $rcx: i64 = $rdi: i64
-; CHECK-NEXT:    shl2($rcx: i64, 6: i64, )
-; CHECK-NEXT:    $rax: i64 += $rcx: i64
-; CHECK-NEXT:    lea($rcx: i64, [$rdi*8 + 0]: i64, )
-; CHECK-NEXT:    $rcx: i64 -= $rdi: i64
-; CHECK-NEXT:    $rax: i64 -= $rcx: i64
+; CHECK-NEXT:    $eax: i32 = $edi: i32
+; CHECK-NEXT:    $eax: i32 *= 65: i32
 ; CHECK-NEXT:    ret($eax: i32, )
   %res = mul i32 %x, 65
   ret i32 %res
@@ -257,13 +247,8 @@ define i32 @mul_i32_65(i32 %x) {
 define i32 @mul_i32_100(i32 %x) {
 ; CHECK: func mul_i32_100 ($2: i32, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $rax: i64 = $rdi: i64
-; CHECK-NEXT:    shl2($rax: i64, 7: i64, )
-; CHECK-NEXT:    $rcx: i64 = $rdi: i64
-; CHECK-NEXT:    shl2($rcx: i64, 5: i64, )
-; CHECK-NEXT:    $rax: i64 -= $rcx: i64
-; CHECK-NEXT:    lea($rcx: i64, [$rdi*4 + 0]: i64, )
-; CHECK-NEXT:    $rax: i64 += $rcx: i64
+; CHECK-NEXT:    $eax: i32 = $edi: i32
+; CHECK-NEXT:    $eax: i32 *= 100: i32
 ; CHECK-NEXT:    ret($eax: i32, )
   %res = mul i32 %x, 100
   ret i32 %res
@@ -304,13 +289,8 @@ define i32 @mul_i32_641(i32 %x) {
 define i32 @mul_i32_1000(i32 %x) {
 ; CHECK: func mul_i32_1000 ($2: i32, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $rax: i64 = $rdi: i64
-; CHECK-NEXT:    shl2($rax: i64, 10: i64, )
-; CHECK-NEXT:    $rcx: i64 = $rdi: i64
-; CHECK-NEXT:    shl2($rcx: i64, 5: i64, )
-; CHECK-NEXT:    $rax: i64 -= $rcx: i64
-; CHECK-NEXT:    lea($rcx: i64, [$rdi*8 + 0]: i64, )
-; CHECK-NEXT:    $rax: i64 += $rcx: i64
+; CHECK-NEXT:    $eax: i32 = $edi: i32
+; CHECK-NEXT:    $eax: i32 *= 1000: i32
 ; CHECK-NEXT:    ret($eax: i32, )
   %res = mul i32 %x, 1000
   ret i32 %res

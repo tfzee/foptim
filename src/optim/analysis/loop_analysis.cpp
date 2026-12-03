@@ -975,9 +975,21 @@ SCEVRef ScalarEvo::decode_arith(fir::Instr instr, u32 bw, u32 depth) {
   using BT = fir::BinaryInstrSubType;
   if (instr->is(fir::InstrType::BinaryInstr)) {
     const auto sub = static_cast<BT>(instr->subtype);
+    // x << c is x * 2^c, an or of values without common bits is their sum
+    const bool const_shl = sub == BT::Shl && instr->args[1].is_constant_int() &&
+                           instr->args[1].as_constant()->as_int() >= 0 &&
+                           instr->args[1].as_constant()->as_int() < bw &&
+                           bw <= 64;
+    const bool disjoint_or = sub == BT::Or && instr->Disjoint != 0;
     if (sub != BT::IntAdd && sub != BT::PtrAdd && sub != BT::IntSub &&
-        sub != BT::IntMul) {
+        sub != BT::IntMul && !const_shl && !disjoint_or) {
       return InvalidSCEV;
+    }
+    if (const_shl) {
+      return mk_mul(expr_of(instr->args[0], depth + 1),
+                    mk_const(static_cast<i128>(1) << static_cast<u32>(
+                                 instr->args[1].as_constant()->as_int()),
+                             bw));
     }
     // a constant operand is read at the width of the operation, its interned
     // type may differ (ptr add scaled by 4:i32). anything else has to be as

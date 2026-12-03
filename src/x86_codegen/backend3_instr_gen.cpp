@@ -1327,6 +1327,12 @@ size_t emit_gconv(ZydisEncoderRequest &req, const fmir::MInstr &instr,
       if (instr.args[1].isReg() && instr.args[0].ty == fmir::Type::Int16) {
         req.operands[1].reg.value =
             reg_with_type(instr.args[1].reg, fmir::Type::Int16);
+        if (instr.args[0].isReg()) {
+          req.mnemonic = ZYDIS_MNEMONIC_MOVZX;
+          req.operands[0].reg.value =
+              reg_with_type(instr.args[0].reg, fmir::Type::Int32);
+          return emit(out_buff, 0, &req);
+        }
         size_t off = 0;
         off = emit(out_buff, off, &req);
         // a memory destination has no higher bits to mask
@@ -1346,6 +1352,12 @@ size_t emit_gconv(ZydisEncoderRequest &req, const fmir::MInstr &instr,
         // optimizations if known bits are there
         req.operands[1].reg.value =
             reg_with_type(instr.args[1].reg, fmir::Type::Int8);
+        if (instr.args[0].isReg()) {
+          req.mnemonic = ZYDIS_MNEMONIC_MOVZX;
+          req.operands[0].reg.value =
+              reg_with_type(instr.args[0].reg, fmir::Type::Int32);
+          return emit(out_buff, 0, &req);
+        }
         size_t off = 0;
         off = emit(out_buff, off, &req);
         // a memory destination has no higher bits to mask
@@ -2884,11 +2896,11 @@ size_t emit_x86(ZydisEncoderRequest &req, const fmir::MInstr &instr,
       // the 128 bit forms only take a ymm destination
       const bool to_zmm = get_size(instr.args[0].ty) == 64;
       if (!instr.args[0].is_int()) {
-        req.mnemonic = to_zmm ? ZYDIS_MNEMONIC_VINSERTF32X4
-                              : ZYDIS_MNEMONIC_VINSERTF128;
+        req.mnemonic =
+            to_zmm ? ZYDIS_MNEMONIC_VINSERTF32X4 : ZYDIS_MNEMONIC_VINSERTF128;
       } else {
-        req.mnemonic = to_zmm ? ZYDIS_MNEMONIC_VINSERTI32X4
-                              : ZYDIS_MNEMONIC_VINSERTI128;
+        req.mnemonic =
+            to_zmm ? ZYDIS_MNEMONIC_VINSERTI32X4 : ZYDIS_MNEMONIC_VINSERTI128;
       }
       return emit(out_buff, 0, &req);
     }

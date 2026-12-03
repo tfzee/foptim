@@ -555,6 +555,146 @@ class LegalizeVecs final : public FunctionPass {
     return true;
   }
 
+  // A shuffle of one 256 bit source that moves lanes across the two 128 bit
+  // halves (or narrows to something other than a half) becomes a vpermd on
+  // dwords. Lanes narrower than a dword first go through a pshufb that packs
+  // the bytes of every result dword next to each other inside the half they
+  // come from, so every result dword has to read one half only.
+  bool legalize_cross_lane_shuffle(fir::Context &ctx, fir::Instr instr,
+                                   TVec<fir::Instr> &worklist) {
+    if (!instr->is(fir::VectorISubType::Shuffle) ||
+        !instr->args[2].is_constant() ||
+        !instr->args[2].as_constant()->is_vec()) {
+      return false;
+    }
+    const auto res_ty = instr->result_type()->as_vec();
+    const auto src_ty = instr->args[0].get_type()->as_vec();
+    if (res_ty.type != fir::VectorType::SubType::Integer) {
+      return false;
+    }
+    const u32 lane_bytes = res_ty.bitwidth / 8;
+    const u32 n_src = src_ty.member_number;
+    const u32 src_bytes = n_src * lane_bytes;
+    const u32 res_bytes = res_ty.member_number * lane_bytes;
+    if (lane_bytes == 0 || lane_bytes > 8 || src_bytes != 32 ||
+        (res_bytes != 16 && res_bytes != 32) ||
+        (instr->args[1] != instr->args[0] && !instr->args[1].is_poison())) {
+      return false;
+    }
+    const auto &mask = instr->args[2].as_constant()->as_vec().members;
+    TVec<i32> src_byte(res_bytes, -1);
+    for (u32 j = 0; j < mask.size(); j++) {
+      const i128 m = mask[j]->as_int();
+      if (m < 0) {
+        continue;
+      }
+      const u32 lane = static_cast<u32>(m) % n_src;
+      for (u32 t = 0; t < lane_bytes; t++) {
+        src_byte[j * lane_bytes + t] = static_cast<i32>(lane * lane_bytes + t);
+      }
+    }
+    {
+      bool half_lo = res_bytes == 16;
+      bool half_hi = res_bytes == 16;
+      bool in_lane_same = lane_bytes >= 4 && res_bytes == 32;
+      bool splat = lane_bytes >= 4 && res_bytes == 32;
+      for (u32 pos = 0; pos < res_bytes; pos++) {
+        const i32 sb = src_byte[pos];
+        if (sb < 0) {
+          continue;
+        }
+        half_lo = half_lo && sb == static_cast<i32>(pos);
+        half_hi = half_hi && sb == static_cast<i32>(pos + 16);
+        splat = splat && sb == static_cast<i32>(pos % lane_bytes);
+        in_lane_same = in_lane_same && sb / 16 == static_cast<i32>(pos / 16) &&
+                       sb % 16 == src_byte[pos % 16] % 16;
+      }
+      if (half_lo || half_hi || in_lane_same || splat) {
+        return false;
+      }
+    }
+    const u32 n_dst_dwords = res_bytes / 4;
+    TVec<i128> perm(8, 0);
+    TVec<i128> ctrl(32, 0x80);
+    bool need_pshufb = false;
+    if (lane_bytes >= 4) {
+      for (u32 d = 0; d < n_dst_dwords; d++) {
+        if (src_byte[d * 4] >= 0) {
+          perm[d] = src_byte[d * 4] / 4;
+        }
+      }
+    } else {
+      need_pshufb = true;
+      u32 next_slot[2] = {0, 4};
+      for (u32 d = 0; d < n_dst_dwords; d++) {
+        i32 half = -1;
+        for (u32 t = 0; t < 4; t++) {
+          const i32 sb = src_byte[d * 4 + t];
+          if (sb < 0) {
+            continue;
+          }
+          if (half >= 0 && half != sb / 16) {
+            return false;
+          }
+          half = sb / 16;
+        }
+        if (half < 0) {
+          continue;
+        }
+        const u32 slot = next_slot[half]++;
+        if (slot >= (half == 0 ? 4U : 8U)) {
+          return false;
+        }
+        perm[d] = slot;
+        for (u32 t = 0; t < 4; t++) {
+          const i32 sb = src_byte[d * 4 + t];
+          if (sb >= 0) {
+            // the control indexes inside the half of the byte it fills
+            ctrl[(slot / 4) * 16 + (slot % 4) * 4 + t] = sb % 16;
+          }
+        }
+      }
+    }
+    fir::Builder b{instr};
+    const auto i8_ty = ctx->get_vec_type(fir::VectorType::SubType::Integer, 8,
+                                         static_cast<u16>(32));
+    const auto i32_ty = ctx->get_vec_type(fir::VectorType::SubType::Integer, 32,
+                                          static_cast<u16>(8));
+    const auto const_vec = [&](const TVec<i128> &vals, u32 bits,
+                               fir::TypeR ty) {
+      IRVec<fir::ConstantValueR> members;
+      for (const i128 v : vals) {
+        members.push_back(ctx->get_constant_int(v, bits));
+      }
+      return fir::ValueR{ctx->get_constant_value(std::move(members), ty)};
+    };
+    fir::ValueR cur = instr->args[0];
+    if (need_pshufb) {
+      const auto bytes = lane_bytes == 1
+                             ? cur
+                             : b.build_conversion_op(
+                                   cur, i8_ty, fir::ConversionSubType::BitCast);
+      cur = b.build_vector_op(bytes, const_vec(ctrl, 8, i8_ty), i8_ty,
+                              fir::VectorISubType::ByteShuffle);
+    }
+    const auto dwords =
+        b.build_conversion_op(cur, i32_ty, fir::ConversionSubType::BitCast);
+    auto permuted = b.build_intrinsic(dwords, const_vec(perm, 32, i32_ty),
+                                      fir::IntrinsicSubType::PermD);
+    fir::ValueR res = permuted;
+    if (res_bytes == 16) {
+      const auto xmm_ty = ctx->get_vec_type(fir::VectorType::SubType::Integer,
+                                            32, static_cast<u16>(4));
+      res = b.build_vector_op(res, xmm_ty, fir::VectorISubType::ExtractLow);
+    }
+    res = b.build_conversion_op(res, instr->result_type(),
+                                fir::ConversionSubType::BitCast);
+    push_all_uses(worklist, instr);
+    instr->replace_all_uses(res);
+    instr.destroy();
+    return true;
+  }
+
   // a byte swap of the lanes of a 128 or 256 bit vector is one pshufb, the
   // control reverses the bytes inside every lane
   bool legalize_vec_bswap(fir::Context &ctx, fir::Instr instr,
@@ -614,6 +754,9 @@ class LegalizeVecs final : public FunctionPass {
       return true;
     }
     if (legalize_narrow_shuffle(ctx, instr, worklist)) {
+      return true;
+    }
+    if (legalize_cross_lane_shuffle(ctx, instr, worklist)) {
       return true;
     }
     // constant vector operands get moved into globals, whatever else happens

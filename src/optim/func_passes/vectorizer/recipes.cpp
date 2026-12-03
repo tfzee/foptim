@@ -102,6 +102,19 @@ bool unit_stride(const LoopCtx &c, fir::ValueR ptr, u32 size) {
   return c.evo.is_addrec(r) && c.evo.is_const(c.evo.expr(r).b) &&
          c.evo.expr(c.evo.expr(r).b).cval_i() == static_cast<i128>(size);
 }
+// the step of the address in elements when it is a constant multiple of the
+// element size (1 is unit stride), 0 otherwise
+u32 access_step(const LoopCtx &c, fir::ValueR ptr, u32 size) {
+  const auto r = c.evo.get(ptr);
+  if (!c.evo.is_addrec(r) || !c.evo.is_const(c.evo.expr(r).b) || size == 0) {
+    return 0;
+  }
+  const i128 step = c.evo.expr(c.evo.expr(r).b).cval_i();
+  if (step <= 0 || step % size != 0 || step / size > MaxGroupStride) {
+    return 0;
+  }
+  return static_cast<u32>(step / size);
+}
 // children are in reverse operand order, operands that are not part of the
 // plan (loop invariant values) have no node
 void loop_children(const LoopCtx &c, PlanNode &n,
@@ -357,15 +370,19 @@ bool load_match_bundle(const TVec<fir::ValueR> &values, BundleCtx &ctx) {
 }
 bool load_match_loop(LoopCtx &c, fir::Instr i, PlanNode &n) {
   const auto ty = i->result_type();
-  if (!elem_type_ok(ty) || !unit_stride(c, i->args[0], ty->get_size())) {
+  if (!elem_type_ok(ty)) {
     return false;
   }
-  if (shape_node(c, i->args[0]) == ~0U) {
+  // a larger step is a member of a group, the planner checks that the group
+  // covers whole records
+  const u32 step = access_step(c, i->args[0], ty->get_size());
+  if (step == 0 || shape_node(c, i->args[0]) == ~0U) {
     return false;
   }
   n.kind = NodeKind::Load;
   n.shape = LaneShape::Varying;
   n.type = ty;
+  n.group_stride = step;
   loop_children(c, n, std::array{i->args[0]});
   return true;
 }

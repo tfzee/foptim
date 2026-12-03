@@ -1,7 +1,5 @@
 #include "simplify_icmp.hpp"
 
-#include "simplify_binary.hpp"
-
 #include "ir/builder.hpp"
 #include "ir/context.hpp"
 #include "ir/instruction.hpp"
@@ -12,6 +10,7 @@
 #include "optim/analysis/dominators.hpp"
 #include "optim/func_passes/inst_simplify.hpp"
 #include "optim/helper/helper.hpp"
+#include "simplify_binary.hpp"
 
 namespace foptim::optim::InstSimp {
 
@@ -152,8 +151,8 @@ bool simplify_icmp_impl(fir::Instr instr, fir::BasicBlock /*bb*/,
 
     if (instr->args[1].get_type()->get_bitwidth() >
         instr->args[0].get_type()->get_bitwidth()) {
-      instr->args[1] = fir::ValueR{ctx->get_constant_int(
-          instr->args[1].as_constant()->as_apint_resized(
+      instr->args[1] = fir::ValueR{
+          ctx->get_constant_int(instr->args[1].as_constant()->as_apint_resized(
               instr->args[0].get_type()->get_bitwidth()))};
       push_instr(worklist, instr);
       return true;
@@ -185,7 +184,8 @@ bool simplify_icmp_impl(fir::Instr instr, fir::BasicBlock /*bb*/,
             (*eq)->subtype == static_cast<u32>(ICmpInstrSubType::EQ) &&
             (inner_pred == ICmpInstrSubType::ULT ||
              inner_pred == ICmpInstrSubType::SLT) &&
-            inner->args[1].is_constant_int(-1) && inner->args[2].is_constant_int(1) &&
+            inner->args[1].is_constant_int(-1) &&
+            inner->args[2].is_constant_int(1) &&
             (*eq)->args[0] == (*lt)->args[0] &&
             (*eq)->args[1] == (*lt)->args[1]) {
           const bool sgn = inner_pred == ICmpInstrSubType::SLT;
@@ -248,7 +248,8 @@ bool simplify_icmp_impl(fir::Instr instr, fir::BasicBlock /*bb*/,
             (*eq)->subtype == static_cast<u32>(ICmpInstrSubType::EQ) &&
             (inner_pred == ICmpInstrSubType::ULT ||
              inner_pred == ICmpInstrSubType::SLT) &&
-            inner->args[1].is_constant_int(-1) && inner->args[2].is_constant_int(1) &&
+            inner->args[1].is_constant_int(-1) &&
+            inner->args[2].is_constant_int(1) &&
             (*eq)->args[0] == (*lt)->args[0] &&
             (*eq)->args[1] == (*lt)->args[1]) {
           const bool sgn = inner_pred == ICmpInstrSubType::SLT;
@@ -308,8 +309,8 @@ bool simplify_icmp_impl(fir::Instr instr, fir::BasicBlock /*bb*/,
       auto ext = instr->args[0].as_instr();
       const bool is_sext = ext->is(InstrType::SExt);
       const u32 nbw = ext->args[0].get_type()->get_bitwidth();
-      const bool eq_pred = sub_type == ICmpInstrSubType::EQ ||
-                           sub_type == ICmpInstrSubType::NE;
+      const bool eq_pred =
+          sub_type == ICmpInstrSubType::EQ || sub_type == ICmpInstrSubType::NE;
       const bool signed_pred = sub_type == ICmpInstrSubType::SLT ||
                                sub_type == ICmpInstrSubType::SLE ||
                                sub_type == ICmpInstrSubType::SGT ||
@@ -497,6 +498,78 @@ bool simplify_icmp_impl(fir::Instr instr, fir::BasicBlock /*bb*/,
         instr.destroy();
         return true;
       }
+      // a tree of ors of extensions of one kind from one type compared with
+      // zero is the tree of the narrow values, and (ext a ^ ext b) == 0 is
+      // a == b
+      if (c_val == 0 && arg0->is(InstrType::BinaryInstr) &&
+          arg0->get_n_uses() == 1 &&
+          (sub_type == ICmpInstrSubType::EQ ||
+           sub_type == ICmpInstrSubType::NE) &&
+          (arg0->subtype == static_cast<u32>(BinaryInstrSubType::Or) ||
+           arg0->subtype == static_cast<u32>(BinaryInstrSubType::Xor))) {
+        const bool is_or =
+            arg0->subtype == static_cast<u32>(BinaryInstrSubType::Or);
+        TVec<fir::ValueR> leaves;
+        TVec<fir::Instr> work;
+        bool ok = arg0->args[0].is_instr() && arg0->args[1].is_instr();
+        if (ok && is_or) {
+          work.push_back(arg0);
+        } else if (ok) {
+          work.push_back(arg0->args[1].as_instr());
+          work.push_back(arg0->args[0].as_instr());
+        }
+        bool have_leaf = false;
+        InstrType leaf_kind = InstrType::SExt;
+        fir::TypeR leaf_ty = instr->args[0].get_type();
+        while (ok && !work.empty()) {
+          auto cur = work.back();
+          work.pop_back();
+          if (cur->is(InstrType::BinaryInstr) &&
+              cur->subtype == static_cast<u32>(BinaryInstrSubType::Or) &&
+              is_or && cur->get_n_uses() == 1) {
+            if (!cur->args[0].is_instr() || !cur->args[1].is_instr()) {
+              ok = false;
+              break;
+            }
+            work.push_back(cur->args[1].as_instr());
+            work.push_back(cur->args[0].as_instr());
+            continue;
+          }
+          if ((!cur->is(InstrType::SExt) && !cur->is(InstrType::ZExt)) ||
+              cur->get_n_uses() != 1 || !cur->args[0].get_type()->is_int() ||
+              (have_leaf && (cur->instr_type != leaf_kind ||
+                             cur->args[0].get_type() != leaf_ty))) {
+            ok = false;
+            break;
+          }
+          have_leaf = true;
+          leaf_kind = cur->instr_type;
+          leaf_ty = cur->args[0].get_type();
+          leaves.push_back(cur->args[0]);
+        }
+        if (ok && leaves.size() >= 2 && (is_or || leaves.size() == 2)) {
+          fir::Builder b{instr};
+          fir::ValueR cmp;
+          if (!is_or) {
+            cmp = b.build_int_cmp(leaves[0], leaves[1], sub_type);
+          } else {
+            auto acc = leaves[0];
+            for (size_t k = 1; k < leaves.size(); k++) {
+              acc = b.build_binary_op(acc, leaves[k], BinaryInstrSubType::Or);
+              push_instr(worklist, acc);
+            }
+            cmp = b.build_int_cmp(
+                acc,
+                fir::ValueR{ctx->get_constant_int(0, leaf_ty->get_bitwidth())},
+                sub_type);
+          }
+          push_all_uses(worklist, instr);
+          push_instr(worklist, cmp);
+          instr->replace_all_uses(cmp);
+          instr.destroy();
+          return true;
+        }
+      }
       if (arg0->is(InstrType::ZExt) ||
           (arg0->is(InstrType::SExt) && c_val == 0)) {
         // zext(x) == 0 => x == C
@@ -507,10 +580,9 @@ bool simplify_icmp_impl(fir::Instr instr, fir::BasicBlock /*bb*/,
         Builder bb{instr};
         instr->SameSign = false;
         instr.replace_arg(0, x);
-        instr.replace_arg(
-            1, fir::ValueR{ctx->get_constant_int(
-                   instr->args[1].as_constant()->as_apint_resized(
-                       x.get_type()->get_bitwidth()))});
+        instr.replace_arg(1, fir::ValueR{ctx->get_constant_int(
+                                 instr->args[1].as_constant()->as_apint_resized(
+                                     x.get_type()->get_bitwidth()))});
         push_instr(worklist, instr);
         return true;
       }

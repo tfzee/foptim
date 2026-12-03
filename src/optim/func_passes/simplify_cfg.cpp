@@ -1758,8 +1758,51 @@ bool nothing_with_effect_behind(fir::Instr instr) {
 }
 }  // namespace
 
-// The first instruction of both successors of a branch is the same pure
-// computation, it runs on both paths anyway and moves in front of the branch.
+namespace {
+// a plain load can be hoisted too when both arms do it before any write
+bool hoistable_common(fir::Instr i) {
+  if (i->n_results() != 1 || !i->bbs.empty() ||
+      i->is(fir::InstrType::AllocaInstr)) {
+    return false;
+  }
+  if (i->is(fir::InstrType::LoadInstr)) {
+    return !i->Volatile && !i->Atomic;
+  }
+  return safe_to_speculate(i);
+}
+
+// number of leading instructions of the arm that run before anything that
+// writes memory or has an effect, only those can move in front of the branch
+size_t hoist_window(fir::BasicBlock arm) {
+  constexpr size_t MaxWindow = 64;
+  const size_t n = arm->instructions.size() - 1;
+  size_t i = 0;
+  while (i < n && i < MaxWindow &&
+         !arm->instructions[i]->has_pot_sideeffects() &&
+         !arm->instructions[i]->pot_modifies_mem()) {
+    i++;
+  }
+  return i;
+}
+
+bool same_computation(fir::Instr i0, fir::Instr i1) {
+  if (i0->instr_type != i1->instr_type || i0->subtype != i1->subtype ||
+      i0->n_results() != 1 || i1->n_results() != 1 ||
+      i0->result_type() != i1->result_type() ||
+      i0->args.size() != i1->args.size() || !i1->bbs.empty() ||
+      i0->extra_type != i1->extra_type || i0->Volatile != i1->Volatile ||
+      i0->Atomic != i1->Atomic || i0->Ordering != i1->Ordering) {
+    return false;
+  }
+  for (size_t a = 0; a < i0->args.size(); a++) {
+    if (i0->args[a] != i1->args[a]) {
+      return false;
+    }
+  }
+  return true;
+}
+}  // namespace
+
 bool SimplifyCFG::hoist_common_front(CFG::Node &curr) {
   ZoneScopedN("hoist common front");
   auto term = curr.bb->get_terminator();
@@ -1773,34 +1816,45 @@ bool SimplifyCFG::hoist_common_front(CFG::Node &curr) {
       s0->instructions.size() < 2 || s1->instructions.size() < 2) {
     return false;
   }
+  auto *func = curr.bb->get_parent().func;
   bool changed = false;
-  while (s0->instructions.size() >= 2 && s1->instructions.size() >= 2) {
-    auto i0 = s0->instructions[0];
-    auto i1 = s1->instructions[0];
-    if (i0->instr_type != i1->instr_type || i0->subtype != i1->subtype ||
-        i0->n_results() != 1 || i1->n_results() != 1 ||
-        i0->result_type() != i1->result_type() || !i0->bbs.empty() ||
-        i0->args.size() != i1->args.size() || !safe_to_speculate(i0) ||
-        i0->is(fir::InstrType::AllocaInstr)) {
-      break;
+  bool progress = true;
+  while (progress) {
+    progress = false;
+    const size_t w0 = hoist_window(s0);
+    const size_t w1 = hoist_window(s1);
+    for (size_t k0 = 0; k0 < w0 && !progress; k0++) {
+      auto i0 = s0->instructions[k0];
+      if (!hoistable_common(i0)) {
+        continue;
+      }
+      for (size_t k1 = 0; k1 < w1; k1++) {
+        auto i1 = s1->instructions[k1];
+        if (!same_computation(i0, i1)) {
+          continue;
+        }
+        fir::Builder b{curr.bb};
+        b.at_penultimate(curr.bb);
+        auto moved = b.insert_copy(i0);
+        moved->intersect_poison_flags(*i1.operator->());
+        if (i0->is(fir::InstrType::LoadInstr)) {
+          // the load stands for both accesses, keep what holds for both
+          const auto *m0 = func->get_access_meta(i0);
+          const auto *m1 = func->get_access_meta(i1);
+          if (m0 == nullptr || m1 == nullptr || !(*m0 == *m1)) {
+            func->erase_access_meta(moved);
+          }
+        }
+        i0.result().replace_all_uses(moved.result());
+        i1.result().replace_all_uses(moved.result());
+        i0.destroy();
+        i1.destroy();
+        utils::StatCollector::get().addi(1, "HoistedCommonFront");
+        changed = true;
+        progress = true;
+        break;
+      }
     }
-    bool same = true;
-    for (size_t a = 0; a < i0->args.size(); a++) {
-      same = same && i0->args[a] == i1->args[a];
-    }
-    if (!same) {
-      break;
-    }
-    fir::Builder b{curr.bb};
-    b.at_penultimate(curr.bb);
-    auto moved = b.insert_copy(i0);
-    moved->intersect_poison_flags(*i1.operator->());
-    i0.result().replace_all_uses(moved.result());
-    i1.result().replace_all_uses(moved.result());
-    i0.destroy();
-    i1.destroy();
-    utils::StatCollector::get().addi(1, "HoistedCommonFront");
-    changed = true;
   }
   return changed;
 }

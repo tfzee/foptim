@@ -87,7 +87,11 @@ class StackSlotLowering : public FunctionPass {
             const auto keep_ty =
                 arg.ty == Type::Int8x8 || arg.ty == Type::Int16x4 ||
                 arg.ty == Type::Int32x2 || arg.ty == Type::Int8x4;
-            if (keep_ty && (arg.scale == 8 || arg.scale == 4)) {
+            const bool ext_src =
+                arg_id == 1 &&
+                (i.is(GConvSubtype::mov_sx) || i.is(GConvSubtype::mov_zx)) &&
+                vec_lane_bits(arg.ty) != 0 && get_size(arg.ty) == arg.scale;
+            if ((keep_ty && (arg.scale == 8 || arg.scale == 4)) || ext_src) {
               arg = MArgument::MemOB(off, VReg::RBP(), arg.ty);
             } else if (arg.scale == 64) {
               arg = MArgument::MemOB(off, VReg::RBP(), Type::Float64x8);
