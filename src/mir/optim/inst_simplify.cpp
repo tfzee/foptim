@@ -10,6 +10,64 @@
 namespace foptim::fmir {
 
 namespace {
+
+bool is_gpr16(const MArgument &a) {
+  return a.isReg() && a.ty == Type::Int16 && a.reg.is_concrete() &&
+         a.reg.is_gor_reg();
+}
+
+void widen_reg(MArgument &a) {
+  a.ty = Type::Int32;
+  a.reg = a.reg.retype(Type::Int32);
+}
+
+// a 16 bit register write keeps the upper bits of its destination, which makes
+// it depend on the old value and costs a prefix. Nobody reads the upper bits of
+// a 16 bit value, so the 32 bit form computes the same low half.
+//@returns true if the instruction was changed
+bool widen_narrow(MInstr &instr) {
+  if (instr.n_args == 0 || !is_gpr16(instr.args[0])) {
+    return false;
+  }
+  auto src_ok = [&](const MArgument &a) {
+    return is_gpr16(a) || (a.isImm() && a.ty == Type::Int16);
+  };
+  if (instr.is(GBaseSubtype::mov) || instr.is(GArithSubtype::add2) ||
+      instr.is(GArithSubtype::sub2) || instr.is(GArithSubtype::land2) ||
+      instr.is(GArithSubtype::lor2) || instr.is(GArithSubtype::lxor2) ||
+      instr.is(GArithSubtype::mul2)) {
+    if (instr.n_args != 2 || !src_ok(instr.args[1]) ||
+        (instr.is(GArithSubtype::mul2) && instr.args[1].isImm())) {
+      return false;
+    }
+  } else if (instr.is(GArithSubtype::shl2)) {
+    if (instr.n_args != 2 ||
+        !(instr.args[1].isImm() ||
+          (instr.args[1].isReg() && instr.args[1].reg.is_concrete()))) {
+      return false;
+    }
+  } else if (instr.is(GArithSubtype::not1) || instr.is(GArithSubtype::neg1)) {
+    if (instr.n_args != 1) {
+      return false;
+    }
+  } else if (instr.is(GConvSubtype::mov_zx) || instr.is(GConvSubtype::mov_sx)) {
+    if (instr.n_args != 2 || get_size(instr.args[1].ty) >= 2) {
+      return false;
+    }
+  } else {
+    return false;
+  }
+  widen_reg(instr.args[0]);
+  if (instr.args[1].isReg() && instr.args[1].ty == Type::Int16 &&
+      !instr.is(GArithSubtype::shl2)) {
+    widen_reg(instr.args[1]);
+  } else if (instr.args[1].isImm() && instr.args[1].ty == Type::Int16) {
+    instr.args[1].ty = Type::Int32;
+    instr.args[1].imm = static_cast<u64>(static_cast<i64>(
+        static_cast<i16>(static_cast<u16>(instr.args[1].imm))));
+  }
+  return true;
+}
 //@returns true if the instruction was deleted
 bool simplify(MInstr &instr, FVec<MInstr> &instrs, size_t instr_id) {
   if ((instr.is(GConvSubtype::mov_zx) || instr.is(GConvSubtype::mov_sx)) &&
@@ -301,6 +359,7 @@ void InstSimplifyImpl::impl_apply(MFunc &func) {
         instr_id--;
         continue;
       }
+      widen_narrow(bb.instrs[instr_id]);
     }
   }
 }

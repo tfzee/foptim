@@ -137,7 +137,7 @@ define <16 x i16> @shr_var(<16 x i16> %a, i32 %n) {
 ; CHECK-NEXT:    mov_zx($eax: i32, $ax: i16, )
 ; CHECK-NEXT:    $mm0: f32 = $eax: i32
 ; CHECK-NEXT:    psrl($ymm0: i16x16, $ymm1: i16x16, $mm0: f32, )
-; CHECK-NEXT:    mov_zx($ax: i16, $cl: i8, )
+; CHECK-NEXT:    mov_zx($eax: i32, $cl: i8, )
 ; CHECK-NEXT:    mov_zx($eax: i32, $ax: i16, )
 ; CHECK-NEXT:    $mm1: f32 = $eax: i32
 ; CHECK-NEXT:    psrl($ymm0: i16x16, $ymm0: i16x16, $mm1: f32, )

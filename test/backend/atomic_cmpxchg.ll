@@ -29,7 +29,7 @@ define i1 @cas_ok_i8(ptr %p, i8 %e, i8 %n) {
 define i16 @cas_old_i16(ptr %p, i16 %e, i16 %n) {
 ; CHECK: func cas_old_i16 ($2: i64, $3: i16, $4: i16, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $ax: i16 = $si: i16
+; CHECK-NEXT:    $eax: i32 = $esi: i32
 ; CHECK-NEXT:    LockCmpXchg3([$rdi]: i16, $dx: i16, $ax: i16, )
 ; CHECK-NEXT:    ret($ax: i16, )
   %r = cmpxchg ptr %p, i16 %e, i16 %n seq_cst seq_cst
@@ -40,7 +40,7 @@ define i16 @cas_old_i16(ptr %p, i16 %e, i16 %n) {
 define i1 @cas_ok_i16(ptr %p, i16 %e, i16 %n) {
 ; CHECK: func cas_ok_i16 ($2: i64, $3: i16, $4: i16, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $ax: i16 = $si: i16
+; CHECK-NEXT:    $eax: i32 = $esi: i32
 ; CHECK-NEXT:    LockCmpXchg3([$rdi]: i16, $dx: i16, $ax: i16, )
 ; CHECK-NEXT:    icmp_eq($al: i8, $ax: i16, $si: i16, )
 ; CHECK-NEXT:    ret($al: i8, )

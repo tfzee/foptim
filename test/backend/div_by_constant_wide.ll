@@ -356,7 +356,7 @@ define i16 @udiv_i16_100(i16 %x) {
 define i16 @udiv_i16_64(i16 %x) {
 ; CHECK: func udiv_i16_64 ($2: i16, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $ax: i16 = $di: i16
+; CHECK-NEXT:    $eax: i32 = $edi: i32
 ; CHECK-NEXT:    shr2($ax: i16, 6: i16, )
 ; CHECK-NEXT:    ret($ax: i16, )
   %res = udiv i16 %x, 64
@@ -427,10 +427,10 @@ define i16 @sdiv_i16_m9(i16 %x) {
 define i16 @sdiv_i16_64(i16 %x) {
 ; CHECK: func sdiv_i16_64 ($2: i16, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $ax: i16 = $di: i16
+; CHECK-NEXT:    $eax: i32 = $edi: i32
 ; CHECK-NEXT:    sar2($ax: i16, 15: i16, )
 ; CHECK-NEXT:    shr2($ax: i16, 10: i16, )
-; CHECK-NEXT:    $ax: i16 += $di: i16
+; CHECK-NEXT:    $eax: i32 += $edi: i32
 ; CHECK-NEXT:    sar2($ax: i16, 6: i16, )
 ; CHECK-NEXT:    ret($ax: i16, )
   %res = sdiv i16 %x, 64
@@ -491,8 +491,8 @@ define i16 @urem_i16_100(i16 %x) {
 define i16 @urem_i16_64(i16 %x) {
 ; CHECK: func urem_i16_64 ($2: i16, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $ax: i16 = $di: i16
-; CHECK-NEXT:    land2($ax: i16, 63: i16, )
+; CHECK-NEXT:    $eax: i32 = $edi: i32
+; CHECK-NEXT:    land2($eax: i32, 63: i32, )
 ; CHECK-NEXT:    ret($ax: i16, )
   %res = urem i16 %x, 64
   ret i16 %res

@@ -83,7 +83,7 @@ define void @xor_unused_i8(ptr %p, i8 %v) {
 define i16 @add_used_i16(ptr %p, i16 %v) {
 ; CHECK: func add_used_i16 ($2: i64, $3: i16, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $ax: i16 = $si: i16
+; CHECK-NEXT:    $eax: i32 = $esi: i32
 ; CHECK-NEXT:    LockXAdd2([$rdi]: i16, $ax: i16, )
 ; CHECK-NEXT:    ret($ax: i16, )
   %r = atomicrmw add ptr %p, i16 %v seq_cst
@@ -93,8 +93,8 @@ define i16 @add_used_i16(ptr %p, i16 %v) {
 define i16 @sub_used_i16(ptr %p, i16 %v) {
 ; CHECK: func sub_used_i16 ($2: i64, $3: i16, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $ax: i16 = $si: i16
-; CHECK-NEXT:    neg1($ax: i16, )
+; CHECK-NEXT:    $eax: i32 = $esi: i32
+; CHECK-NEXT:    neg1($eax: i32, )
 ; CHECK-NEXT:    LockXAdd2([$rdi]: i16, $ax: i16, )
 ; CHECK-NEXT:    ret($ax: i16, )
   %r = atomicrmw sub ptr %p, i16 %v seq_cst
@@ -104,7 +104,7 @@ define i16 @sub_used_i16(ptr %p, i16 %v) {
 define i16 @xchg_i16(ptr %p, i16 %v) {
 ; CHECK: func xchg_i16 ($2: i64, $3: i16, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $ax: i16 = $si: i16
+; CHECK-NEXT:    $eax: i32 = $esi: i32
 ; CHECK-NEXT:    Xchg2([$rdi]: i16, $ax: i16, )
 ; CHECK-NEXT:    ret($ax: i16, )
   %r = atomicrmw xchg ptr %p, i16 %v seq_cst

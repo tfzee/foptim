@@ -29,7 +29,7 @@ define i16 @f(ptr %p, i64 %n) {
 ; CHECK-NEXT:    cmov_sgt($dx: i16, $ax: i16, $dx: i16, $ax: i16, )
 ; CHECK-NEXT:    cmov_sgt($di: i16, $dx: i16, $di: i16, $dx: i16, )
 ; CHECK-NEXT:    cmov_sgt($si: i16, $di: i16, $si: i16, $di: i16, )
-; CHECK-NEXT:    $ax: i16 = $si: i16
+; CHECK-NEXT:    $eax: i32 = $esi: i32
 ; CHECK-NEXT:    vzeroupper()
 ; CHECK-NEXT:    ret($ax: i16, )
 entry:

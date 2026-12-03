@@ -13,8 +13,8 @@ define i8 @mul8(i8 %a) {
 define i16 @mul16(i16 %a) {
 ; CHECK: func mul16 ($2: i16, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $ax: i16 = $di: i16
-; CHECK-NEXT:    shl2($ax: i16, 2: i8, )
+; CHECK-NEXT:    $eax: i32 = $edi: i32
+; CHECK-NEXT:    shl2($eax: i32, 2: i8, )
 ; CHECK-NEXT:    ret($ax: i16, )
   %r = mul i16 %a, 4
   ret i16 %r
@@ -23,7 +23,7 @@ define i8 @mul8_var(i8 %a, i8 %b) {
 ; CHECK: func mul8_var ($2: i8, $3: i8, )
 ; CHECK-NEXT:  0:
 ; CHECK-NEXT:    $al: i8 = $ldi: i8
-; CHECK-NEXT:    $ax: i16 *= $si: i16
+; CHECK-NEXT:    $eax: i32 *= $esi: i32
 ; CHECK-NEXT:    ret($al: i8, )
   %r = mul i8 %a, %b
   ret i8 %r

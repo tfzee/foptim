@@ -188,19 +188,19 @@ define i16 @smin_i16(ptr %a, i64 %n) {
 ; CHECK-NEXT:    cjmp_int_sgt($r8: i64, 1: i64, ) -> 5
 ; CHECK-NEXT:    jmp() -> 1
 ; CHECK-NEXT:  1:
-; CHECK-NEXT:    $ax: i16 = $r11: i16
+; CHECK-NEXT:    $eax: i32 = $r11d: i32
 ; CHECK-NEXT:    jmp() -> 2
 ; CHECK-NEXT:  2:
 ; CHECK-NEXT:    vzeroupper()
 ; CHECK-NEXT:    ret($ax: i16, )
 ; CHECK-NEXT:  3:
 ; CHECK-NEXT:    mov_zx($edx: i32, [$rdi + $rcx *2]: i16, )
-; CHECK-NEXT:    $ax: i16 = $si: i16
+; CHECK-NEXT:    $eax: i32 = $esi: i32
 ; CHECK-NEXT:    cmov_sgt($ax: i16, $dx: i16, $ax: i16, $dx: i16, )
 ; CHECK-NEXT:    $rdx: i64 = $rcx: i64
 ; CHECK-NEXT:    $rdx: i64 += 1: i64
 ; CHECK-NEXT:    $rcx: i64 += 1: i64
-; CHECK-NEXT:    $si: i16 = $ax: i16
+; CHECK-NEXT:    $esi: i32 = $eax: i32
 ; CHECK-NEXT:    cjmp_int_slt($rdx: i64, $r8: i64, ) -> 3
 ; CHECK-NEXT:    jmp() -> 4
 ; CHECK-NEXT:  4:
@@ -212,7 +212,7 @@ define i16 @smin_i16(ptr %a, i64 %n) {
 ; CHECK-NEXT:    $rdx: i64 += 1: i64
 ; CHECK-NEXT:    $ymm0: i16x16 = [const_legalizeVec_smin_i16_0]: i16x16
 ; CHECK-NEXT:    $rcx: i64 = 1: i64
-; CHECK-NEXT:    $si: i16 = $r11: i16
+; CHECK-NEXT:    $esi: i32 = $r11d: i32
 ; CHECK-NEXT:    cjmp_int_eq($r9: i64, 0: i64, ) -> 3
 ; CHECK-NEXT:    jmp() -> 6
 ; CHECK-NEXT:  6:
@@ -236,9 +236,9 @@ define i16 @smin_i16(ptr %a, i64 %n) {
 ; CHECK-NEXT:    psrl($xmm1: i32x4, $xmm0: i32x4, 16: i8, )
 ; CHECK-NEXT:    vSMin($xmm0: i16x8, $xmm0: i16x8, $xmm1: i16x8, )
 ; CHECK-NEXT:    vpextr($eax: i32, $xmm0: i32x4, 0: i8, )
-; CHECK-NEXT:    $si: i16 = $r11: i16
+; CHECK-NEXT:    $esi: i32 = $r11d: i32
 ; CHECK-NEXT:    cmov_sgt($si: i16, $ax: i16, $si: i16, $ax: i16, )
-; CHECK-NEXT:    $ax: i16 = $si: i16
+; CHECK-NEXT:    $eax: i32 = $esi: i32
 ; CHECK-NEXT:    cjmp_int_eq($r9: i64, $r10: i64, ) -> 2
 ; CHECK-NEXT:    jmp() -> 9
 ; CHECK-NEXT:  9:
@@ -273,19 +273,19 @@ define i16 @umax_i16(ptr %a, i64 %n) {
 ; CHECK-NEXT:    cjmp_int_sgt($r8: i64, 1: i64, ) -> 5
 ; CHECK-NEXT:    jmp() -> 1
 ; CHECK-NEXT:  1:
-; CHECK-NEXT:    $ax: i16 = $r11: i16
+; CHECK-NEXT:    $eax: i32 = $r11d: i32
 ; CHECK-NEXT:    jmp() -> 2
 ; CHECK-NEXT:  2:
 ; CHECK-NEXT:    vzeroupper()
 ; CHECK-NEXT:    ret($ax: i16, )
 ; CHECK-NEXT:  3:
 ; CHECK-NEXT:    mov_zx($edx: i32, [$rdi + $rcx *2]: i16, )
-; CHECK-NEXT:    $ax: i16 = $si: i16
+; CHECK-NEXT:    $eax: i32 = $esi: i32
 ; CHECK-NEXT:    cmov_ult($ax: i16, $dx: i16, $ax: i16, $dx: i16, )
 ; CHECK-NEXT:    $rdx: i64 = $rcx: i64
 ; CHECK-NEXT:    $rdx: i64 += 1: i64
 ; CHECK-NEXT:    $rcx: i64 += 1: i64
-; CHECK-NEXT:    $si: i16 = $ax: i16
+; CHECK-NEXT:    $esi: i32 = $eax: i32
 ; CHECK-NEXT:    cjmp_int_slt($rdx: i64, $r8: i64, ) -> 3
 ; CHECK-NEXT:    jmp() -> 4
 ; CHECK-NEXT:  4:
@@ -297,7 +297,7 @@ define i16 @umax_i16(ptr %a, i64 %n) {
 ; CHECK-NEXT:    $rdx: i64 += 1: i64
 ; CHECK-NEXT:    clear $ymm0: i16x16
 ; CHECK-NEXT:    $rcx: i64 = 1: i64
-; CHECK-NEXT:    $si: i16 = $r11: i16
+; CHECK-NEXT:    $esi: i32 = $r11d: i32
 ; CHECK-NEXT:    cjmp_int_eq($r9: i64, 0: i64, ) -> 3
 ; CHECK-NEXT:    jmp() -> 6
 ; CHECK-NEXT:  6:
@@ -321,9 +321,9 @@ define i16 @umax_i16(ptr %a, i64 %n) {
 ; CHECK-NEXT:    psrl($xmm1: i32x4, $xmm0: i32x4, 16: i8, )
 ; CHECK-NEXT:    vUMax($xmm0: i16x8, $xmm0: i16x8, $xmm1: i16x8, )
 ; CHECK-NEXT:    vpextr($eax: i32, $xmm0: i32x4, 0: i8, )
-; CHECK-NEXT:    $si: i16 = $r11: i16
+; CHECK-NEXT:    $esi: i32 = $r11d: i32
 ; CHECK-NEXT:    cmov_ult($si: i16, $ax: i16, $si: i16, $ax: i16, )
-; CHECK-NEXT:    $ax: i16 = $si: i16
+; CHECK-NEXT:    $eax: i32 = $esi: i32
 ; CHECK-NEXT:    cjmp_int_eq($r9: i64, $r10: i64, ) -> 2
 ; CHECK-NEXT:    jmp() -> 9
 ; CHECK-NEXT:  9:
