@@ -2887,6 +2887,7 @@ void convert(llvm::Module &mod, foptim::fir::Context &fctx,
     // unless the module defines them itself
     generate_memcpy(fctx);
     generate_memset(fctx);
+    generate_memmove(fctx);
     // landingpad and resume become calls to abort, the function bodies are
     // converted in parallel so it has to exist before
     if (module_has_eh_instr(mod)) {

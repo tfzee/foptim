@@ -14,6 +14,7 @@
 #include "optim/analysis/loop_analysis.hpp"
 #include "optim/analysis/mem/alias_query.hpp"
 #include "optim/analysis/mem/basic_alias_test.hpp"
+#include "optim/helper/scev_expander.hpp"
 
 namespace foptim::optim {
 
@@ -35,81 +36,51 @@ std::optional<TVec<fir::ValueR>> exit_edge_args(fir::Instr term,
   return res;
 }
 
-// A pointer of a single block loop as base + off0 + stride * k in iteration k.
+// A pointer of a single block loop as base + off0 + stride * k in iteration k,
+// off0 is only known when the start of every index is a constant.
 struct PtrForm {
   fir::ValueR base;
-  i128 off0 = 0;
+  std::optional<i128> off0 = 0;
   i128 stride = 0;
 };
 
-struct LinearIdx {
-  i128 scale = 0;
-  i128 off = 0;
-};
-
-// the induction variable is the first header argument
+// the values the header arguments get on the edge into the loop
 struct LoopCtx {
   fir::BasicBlock bb;
-  fir::BBArgument iv;
-  i128 lower;
   TVec<fir::ValueR> incoming;
 };
 
-std::optional<LinearIdx> linear_idx(fir::ValueR v, const LoopCtx &lc) {
-  if (v.is_bb_arg() && v.as_bb_arg() == lc.iv) {
-    return LinearIdx{.scale = 1, .off = 0};
-  }
-  if (v.is_constant_int()) {
-    return LinearIdx{.scale = 0, .off = v.as_constant()->as_int()};
-  }
-  if (!v.is_instr() || v.as_instr()->get_parent() != lc.bb) {
-    return std::nullopt;
-  }
-  auto i = v.as_instr();
-  if (i->is(fir::BinaryInstrSubType::IntAdd) ||
-      i->is(fir::BinaryInstrSubType::IntSub)) {
-    auto a = linear_idx(i->args[0], lc);
-    auto b = linear_idx(i->args[1], lc);
-    if (!a || !b) {
-      return std::nullopt;
-    }
-    const i128 sign = i->is(fir::BinaryInstrSubType::IntAdd) ? 1 : -1;
-    return LinearIdx{.scale = a->scale + (sign * b->scale),
-                     .off = a->off + (sign * b->off)};
-  }
-  if (i->is(fir::BinaryInstrSubType::IntMul)) {
-    auto a = linear_idx(i->args[0], lc);
-    auto b = linear_idx(i->args[1], lc);
-    if (!a || !b || (a->scale != 0 && b->scale != 0)) {
-      return std::nullopt;
-    }
-    if (a->scale == 0) {
-      std::swap(a, b);
-    }
-    return LinearIdx{.scale = a->scale * b->off, .off = a->off * b->off};
-  }
-  return std::nullopt;
-}
-
-std::optional<PtrForm> ptr_form(fir::ValueR v, const LoopCtx &lc) {
+std::optional<PtrForm> ptr_form(fir::ValueR v, const LoopCtx &lc,
+                                ScalarEvo &evo) {
   if (v.is_instr() && v.as_instr()->get_parent() == lc.bb) {
     auto i = v.as_instr();
     if (!i->is(fir::BinaryInstrSubType::PtrAdd)) {
       return std::nullopt;
     }
-    auto p = ptr_form(i->args[0], lc);
-    auto idx = linear_idx(i->args[1], lc);
-    if (!p || !idx) {
+    auto p = ptr_form(i->args[0], lc, evo);
+    if (!p) {
       return std::nullopt;
     }
-    p->off0 += idx->scale * lc.lower + idx->off;
-    p->stride += idx->scale;
+    const SCEVRef idx = evo.get(i->args[1]);
+    SCEVRef start = idx;
+    if (evo.is_addrec(idx)) {
+      const auto &e = evo.expr(idx);
+      if (!evo.is_const(e.b)) {
+        return std::nullopt;
+      }
+      p->stride += evo.expr(e.b).cval_i();
+      start = e.a;
+    } else if (!evo.is_invariant(idx)) {
+      return std::nullopt;
+    }
+    if (p->off0 && evo.is_const(start)) {
+      *p->off0 += evo.expr(start).cval_i();
+    } else {
+      p->off0 = std::nullopt;
+    }
     return p;
   }
   if (v.is_bb_arg() && v.as_bb_arg()->get_parent() == lc.bb) {
-    if (v.as_bb_arg() == lc.iv) {
-      return std::nullopt;
-    }
     // a pointer that is bumped by a constant every iteration
     size_t pos = 0;
     while (lc.bb->args[pos] != v.as_bb_arg()) {
@@ -143,9 +114,10 @@ enum class CopyKind : u8 { Memcpy, Memmove, None };
 // regions apart where the addresses cannot (they may be from different
 // iterations). span is the loop they are in, both addresses move with it so it
 // only lets the query rule the base out, never the offsets.
-CopyKind classify_copy(const PtrForm &dst, const PtrForm &src, i128 bytes,
-                       i128 elem_size, fir::Instr store, fir::Instr load,
-                       AliasAnalyis &aa, const IterSpan &span) {
+CopyKind classify_copy(const PtrForm &dst, const PtrForm &src,
+                       std::optional<i128> bytes, i128 elem_size,
+                       fir::Instr store, fir::Instr load, AliasAnalyis &aa,
+                       const IterSpan &span) {
   if (dst.stride != elem_size || src.stride != elem_size) {
     return CopyKind::None;
   }
@@ -154,17 +126,21 @@ CopyKind classify_copy(const PtrForm &dst, const PtrForm &src, i128 bytes,
            AliasAnalyis::AAResult::NoAlias;
   };
   if (dst.base == src.base) {
-    if (dst.off0 + bytes <= src.off0 || src.off0 + bytes <= dst.off0) {
+    if (dst.off0 && src.off0 && bytes &&
+        (*dst.off0 + *bytes <= *src.off0 || *src.off0 + *bytes <= *dst.off0)) {
       return CopyKind::Memcpy;
     }
     if (meta_disjoint()) {
       return CopyKind::Memcpy;
     }
     // dst in front of src is a forward memmove
-    return dst.off0 < src.off0 ? CopyKind::Memmove : CopyKind::None;
+    return dst.off0 && src.off0 && *dst.off0 < *src.off0 ? CopyKind::Memmove
+                                                         : CopyKind::None;
   }
   const auto extent = [&](const PtrForm &f) {
-    return f.off0 >= 0 ? static_cast<size_t>(f.off0 + bytes) : size_t{0};
+    return f.off0 && bytes && *f.off0 >= 0
+               ? static_cast<size_t>(*f.off0 + *bytes)
+               : size_t{0};
   };
   return aa.alias(dst.base, src.base, extent(dst), extent(src)) ==
                      AliasAnalyis::AAResult::NoAlias ||
@@ -394,48 +370,60 @@ bool is_fabs_mask_and(fir::Instr instr) {
 
 };  // namespace
 
-// detect single basicblock memset/memcpy
-bool match_memsetcpy(fir::Function &func) {
-  /*
-  something like
-  loop(0x61136f0cda80{}: i64 NUSES: 2):
-   0x61136f0e9b88: ptr = PtrAdd(0x61136f0c9e58, 0x61136f0cda80)
-   0x61136f0e9c10: i8 = Store(0x61136f0e9b88, 0:i8){}
-   0x61136f0e9eb8: i64 = IntAdd(0x61136f0cda80, 1:i64){}
-   0x61136f0c9c38: i1 = IntULE(0x61136f0e9eb8, 15:i64){}
-   0x61136f0c9b28: i1 = Not(0x61136f0c9c38){}
-   0x61136f0c9bb0: () = CondBranch(0x61136f0c9b28){}
-  */
-  (void)func;
-  CFG cfg{func};
-  DominatorTree dom2{cfg};
-  LoopInfoAnalysis linfo{dom2};
-  LoopRangeAnalysis range{};
-  AliasAnalyis aa;
+namespace {
 
-  if (linfo.info.empty()) {
+// the value fills memory with one repeated byte, so a memset of it is as
+// cheap as the byte loop
+bool is_byte_splat(fir::ValueR v) {
+  const auto ty = v.get_type();
+  if (!ty->is_int() || ty->get_bitwidth() % 8 != 0) {
     return false;
   }
+  if (ty->get_bitwidth() == 8) {
+    return true;
+  }
+  if (!v.is_constant_int() || ty->get_bitwidth() > 64) {
+    return false;
+  }
+  const auto bits = static_cast<u64>(v.as_constant()->as_int());
+  for (u32 k = 1; k < ty->get_bitwidth() / 8; k++) {
+    if (((bits >> (8 * k)) & 0xFF) != (bits & 0xFF)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Converts the first loop that is a fill or a copy, the loop is one block that
+// runs exactly the trip count times.
+bool convert_one_loop(fir::Context &ctx, fir::Function &func) {
+  CFG cfg{func};
+  Dominators dom{cfg};
+  LoopInfoAnalysis linfo{dom};
+  AliasAnalyis aa;
+
   for (auto &l : linfo.info) {
     if (l.body_nodes.size() != 1 || l.body_nodes[0] != l.head) {
       continue;
     }
-    if (!range.update(cfg, l)) {
-      continue;
-    }
-    if (!range.known_lower || !range.known_upper) {
-      continue;
-    }
-    // the element count and the contiguous layout only hold for a step of 1
-    if (range.a != 1) {
-      continue;
-    }
-    auto r = range.upper_bound - range.lower_bound;
     auto loop_bb = cfg.bbrs[l.head].bb;
-    LoopCtx lc{.bb = loop_bb,
-               .iv = loop_bb->args[0],
-               .lower = range.lower_bound,
-               .incoming = {}};
+    ScalarEvo evo{cfg, l};
+    TripCountAnalysis tc;
+    if (!tc.update(cfg, dom, l, evo, false, nullptr, true) || tc.modular ||
+        tc.exit_iter == InvalidSCEV || tc.from_bb != loop_bb) {
+      continue;
+    }
+    if (tc.cmp_rec != InvalidSCEV && (tc.cmp_signed || tc.cmp_unsigned)) {
+      evo.assume_no_wrap(tc.cmp_rec, tc.cmp_signed, std::nullopt, tc.cmp_limit);
+    }
+    // the count is computed in front of the loop, the exit iteration is
+    // one less than the number of executions of the body
+    auto entry = evo.entry_block();
+    if (!entry.is_valid() || !evo.is_expandable(tc.exit_iter) ||
+        evo.expr(tc.exit_iter).bw > 64) {
+      continue;
+    }
+    LoopCtx lc{.bb = loop_bb, .incoming = {}};
     for (u32 p : cfg.bbrs[l.head].pred) {
       if (std::ranges::find(l.body_nodes, p) == l.body_nodes.end()) {
         auto pred_term = cfg.bbrs[p].bb->get_terminator();
@@ -494,74 +482,57 @@ bool match_memsetcpy(fir::Function &func) {
       continue;
     }
 
-    // if we get load into store then we can do memcpy instead
-    if (load_instr.is_valid()) {
+    const std::optional<i128> const_count =
+        tc.const_exit_iter ? std::optional{*tc.const_exit_iter + 1}
+                           : std::nullopt;
+    const bool is_copy = load_instr.is_valid();
+    PtrForm dst_form;
+    PtrForm src_form;
+    CopyKind kind = CopyKind::Memcpy;
+    if (is_copy) {
       if (load_instr->result_type() != store_instr.result_type() ||
           store_instr->args[1] != load_instr.result() || load_instr->Volatile ||
           load_instr->Atomic) {
         continue;
       }
-      auto dst_form = ptr_form(store_instr->args[0], lc);
-      auto src_form = ptr_form(load_instr->args[0], lc);
-      if (!dst_form || !src_form) {
+      auto d = ptr_form(store_instr->args[0], lc, evo);
+      auto s = ptr_form(load_instr->args[0], lc, evo);
+      if (!d || !s) {
         continue;
       }
+      dst_form = *d;
+      src_form = *s;
       const i128 elem_size = load_instr->result_type()->get_size();
-      const auto kind =
-          classify_copy(*dst_form, *src_form, r * elem_size, elem_size,
-                        store_instr, load_instr, aa, IterSpan{&cfg, &l});
+      kind = classify_copy(
+          dst_form, src_form,
+          const_count ? std::optional{*const_count * elem_size} : std::nullopt,
+          elem_size, store_instr, load_instr, aa, IterSpan{&cfg, &l});
       if (kind == CopyKind::None) {
         continue;
       }
-      fir::Builder buh{store_instr};
-      auto old_term = loop_bb->get_terminator();
-      ASSERT(old_term->bbs.size() == 2);
-      const size_t exit_idx = old_term->bbs[0].bb == loop_bb ? 1 : 0;
-      auto exit_args = exit_edge_args(old_term, loop_bb, exit_idx);
-      if (!exit_args.has_value()) {
+    } else {
+      auto store_val = store_instr->args[1];
+      bool is_constant = store_val.is_constant();
+      bool is_instr_loop_constant_value =
+          store_val.is_instr() && loop_bb != store_val.as_instr()->get_parent();
+      bool is_bb_arg_loop_constant_value =
+          store_val.is_bb_arg() &&
+          loop_bb != store_val.as_bb_arg()->get_parent();
+      if (!is_constant && !is_instr_loop_constant_value &&
+          !is_bb_arg_loop_constant_value) {
         continue;
       }
-      buh.at_end(loop_bb);
-      auto memcpy_instr = buh.build_intrinsic(
-          store_instr->args[0], load_instr->args[0],
-          fir::ValueR{func.ctx->get_constant_int(r, 64)},
-          kind == CopyKind::Memcpy ? fir::IntrinsicSubType::Memcpy
-                                   : fir::IntrinsicSubType::Memmove,
-          func.ctx->get_void_type());
-      // the count is in elements of this type
-      memcpy_instr.as_instr()->extra_type = load_instr->result_type();
-      fir::BasicBlock target_bb{fir::BasicBlock::invalid()};
-      if (old_term->bbs[0].bb == loop_bb) {
-        target_bb = old_term->bbs[1].bb;
-      } else if (old_term->bbs[1].bb == loop_bb) {
-        target_bb = old_term->bbs[0].bb;
+      if (!const_count && !is_byte_splat(store_val)) {
+        continue;
       }
-      auto new_br = buh.build_branch(target_bb);
-      for (auto arg : *exit_args) {
-        new_br.add_bb_arg(0, arg);
+      auto d = ptr_form(store_instr->args[0], lc, evo);
+      if (!d ||
+          d->stride != static_cast<i128>(store_val.get_type()->get_size())) {
+        continue;
       }
-      load_instr.destroy();
-      store_instr.destroy();
-      old_term.destroy();
-      return true;
+      dst_form = *d;
     }
-    // we need to store a constant
-    auto store_val = store_instr->args[1];
-    bool is_constant = store_val.is_constant();
-    bool is_instr_loop_constant_value =
-        store_val.is_instr() && loop_bb != store_val.as_instr()->get_parent();
-    bool is_bb_arg_loop_constant_value =
-        store_val.is_bb_arg() && loop_bb != store_val.as_bb_arg()->get_parent();
-    if (!is_constant && !is_instr_loop_constant_value &&
-        !is_bb_arg_loop_constant_value) {
-      continue;
-    }
-    auto dst_form = ptr_form(store_instr->args[0], lc);
-    if (!dst_form || dst_form->stride !=
-                         static_cast<i128>(store_val.get_type()->get_size())) {
-      continue;
-    }
-    fir::Builder buh{store_instr};
+
     auto old_term = loop_bb->get_terminator();
     ASSERT(old_term->bbs.size() == 2);
     const size_t exit_idx = old_term->bbs[0].bb == loop_bb ? 1 : 0;
@@ -569,26 +540,60 @@ bool match_memsetcpy(fir::Function &func) {
     if (!exit_args.has_value()) {
       continue;
     }
-    buh.at_end(loop_bb);
-    buh.build_intrinsic(store_instr->args[0], store_instr->args[1],
-                        fir::ValueR{func.ctx->get_constant_int(r, 64)},
-                        fir::IntrinsicSubType::Memset,
-                        func.ctx->get_void_type());
-    fir::BasicBlock target_bb{fir::BasicBlock::invalid()};
-    if (old_term->bbs[0].bb == loop_bb) {
-      target_bb = old_term->bbs[1].bb;
-    } else if (old_term->bbs[1].bb == loop_bb) {
-      target_bb = old_term->bbs[0].bb;
+
+    fir::ValueR count;
+    if (const_count) {
+      count = fir::ValueR{func.ctx->get_constant_int(*const_count, 64)};
+    } else {
+      auto entry_term = entry->get_terminator();
+      SCEVExpander ex(ctx, evo, entry_term);
+      auto iters = ex.expand(tc.exit_iter);
+      fir::Builder eb{entry_term};
+      if (iters.get_type()->get_bitwidth() < 64) {
+        iters = eb.build_zext(iters, func.ctx->get_int_type(64));
+      }
+      count = eb.build_int_add(
+          iters, fir::ValueR{func.ctx->get_constant_int(1, 64)}, true, true);
     }
+
+    fir::Builder buh{store_instr};
+    buh.at_end(loop_bb);
+    if (is_copy) {
+      auto memcpy_instr = buh.build_intrinsic(
+          store_instr->args[0], load_instr->args[0], count,
+          kind == CopyKind::Memcpy ? fir::IntrinsicSubType::Memcpy
+                                   : fir::IntrinsicSubType::Memmove,
+          func.ctx->get_void_type());
+      memcpy_instr.as_instr()->extra_type = load_instr->result_type();
+    } else {
+      buh.build_intrinsic(store_instr->args[0], store_instr->args[1], count,
+                          fir::IntrinsicSubType::Memset,
+                          func.ctx->get_void_type());
+    }
+    fir::BasicBlock target_bb{old_term->bbs[exit_idx].bb};
     auto new_br = buh.build_branch(target_bb);
     for (auto arg : *exit_args) {
       new_br.add_bb_arg(0, arg);
+    }
+    if (is_copy) {
+      load_instr.destroy();
     }
     store_instr.destroy();
     old_term.destroy();
     return true;
   }
   return false;
+}
+
+}  // namespace
+
+// detect single basicblock memset/memcpy
+bool match_memsetcpy(fir::Context &ctx, fir::Function &func) {
+  bool modified = false;
+  while (convert_one_loop(ctx, func)) {
+    modified = true;
+  }
+  return modified;
 }
 
 // select, bit trick and sign mask forms of abs and fabs

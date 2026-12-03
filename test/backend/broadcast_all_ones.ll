@@ -2,45 +2,48 @@
 ; RUN: %foffcc %s --print-mir --no-reorder-funcs | FileCheck %s
 
 ; a splat of all ones is a compare of a register with itself and stays inside
-; the vector loop
-define void @fill(ptr noalias %p, i32 %n) {
-; CHECK: func fill ($2: i64, $3: i32, )
+; the vector loop. the second store keeps IntrinConv from turning the loop
+; into a memset
+define void @fill(ptr noalias %p, ptr noalias %o, i32 %n) {
+; CHECK: func fill ($2: i64, $3: i64, $4: i32, )
 ; CHECK-NEXT:  0:
-; CHECK-NEXT:    $eax: i32 = $esi: i32
-; CHECK-NEXT:    mov_sx($rsi: i64, $eax: i32, )
-; CHECK-NEXT:    $r8: i64 = 1: i64
-; CHECK-NEXT:    cmov_slt($r8: i64, $rsi: i64, $r8: i64, $rsi: i64, )
-; CHECK-NEXT:    cjmp_int_sgt($eax: i32, 0: i32, ) -> 3
+; CHECK-NEXT:    mov_sx($r8: i64, $edx: i32, )
+; CHECK-NEXT:    $r9: i64 = 1: i64
+; CHECK-NEXT:    cmov_slt($r9: i64, $r8: i64, $r9: i64, $r8: i64, )
+; CHECK-NEXT:    cjmp_int_sgt($edx: i32, 0: i32, ) -> 3
 ; CHECK-NEXT:    jmp() -> 1
 ; CHECK-NEXT:  1:
 ; CHECK-NEXT:    vzeroupper()
 ; CHECK-NEXT:    ret()
 ; CHECK-NEXT:  2:
-; CHECK-NEXT:    [$rdi + $rax]: i8 = -1: i8
-; CHECK-NEXT:    $rcx: i64 = $rax: i64
-; CHECK-NEXT:    $rcx: i64 += 1: i64
+; CHECK-NEXT:    [$rdi + $rcx]: i8 = -1: i8
+; CHECK-NEXT:    [$rsi + $rcx]: i8 = 0: i8
+; CHECK-NEXT:    $rax: i64 = $rcx: i64
 ; CHECK-NEXT:    $rax: i64 += 1: i64
-; CHECK-NEXT:    cjmp_int_slt($rcx: i64, $rsi: i64, ) -> 2
+; CHECK-NEXT:    $rcx: i64 += 1: i64
+; CHECK-NEXT:    cjmp_int_slt($rax: i64, $r8: i64, ) -> 2
 ; CHECK-NEXT:    jmp() -> 1
 ; CHECK-NEXT:  3:
-; CHECK-NEXT:    $rdx: i64 = $r8: i64
+; CHECK-NEXT:    $rdx: i64 = $r9: i64
 ; CHECK-NEXT:    land2($rdx: i64, -32: i64, )
-; CHECK-NEXT:    clear $rax: i64
+; CHECK-NEXT:    clear $rcx: i64
 ; CHECK-NEXT:    cjmp_int_eq($rdx: i64, 0: i64, ) -> 2
 ; CHECK-NEXT:    jmp() -> 4
 ; CHECK-NEXT:  4:
-; CHECK-NEXT:    clear $rcx: i64
+; CHECK-NEXT:    clear $rax: i64
 ; CHECK-NEXT:    jmp() -> 5
 ; CHECK-NEXT:  5:
 ; CHECK-NEXT:    vpcmpeq($ymm0: i32x8, $ymm0: i32x8, $ymm0: i32x8, )
-; CHECK-NEXT:    [$rdi + $rcx]: i8x32 = $ymm0: i8x32
-; CHECK-NEXT:    $rax: i64 = $rcx: i64
-; CHECK-NEXT:    $rax: i64 += 32: i64
+; CHECK-NEXT:    [$rdi + $rax]: i8x32 = $ymm0: i8x32
+; CHECK-NEXT:    clear $ymm0: i8x32
+; CHECK-NEXT:    [$rsi + $rax]: i8x32 = $ymm0: i8x32
+; CHECK-NEXT:    $rcx: i64 = $rax: i64
 ; CHECK-NEXT:    $rcx: i64 += 32: i64
-; CHECK-NEXT:    cjmp_int_ne($rax: i64, $rdx: i64, ) -> 5
+; CHECK-NEXT:    $rax: i64 += 32: i64
+; CHECK-NEXT:    cjmp_int_ne($rcx: i64, $rdx: i64, ) -> 5
 ; CHECK-NEXT:    jmp() -> 6
 ; CHECK-NEXT:  6:
-; CHECK-NEXT:    cjmp_int_eq($rdx: i64, $r8: i64, ) -> 1
+; CHECK-NEXT:    cjmp_int_eq($rdx: i64, $r9: i64, ) -> 1
 ; CHECK-NEXT:    jmp() -> 7
 ; CHECK-NEXT:  7:
 ; CHECK-NEXT:    jmp() -> 2
@@ -54,6 +57,8 @@ body:
   %idx = sext i32 %i to i64
   %q = getelementptr inbounds i8, ptr %p, i64 %idx
   store i8 -1, ptr %q
+  %r = getelementptr inbounds i8, ptr %o, i64 %idx
+  store i8 0, ptr %r
   %inc = add i32 %i, 1
   br label %cond
 end:

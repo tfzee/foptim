@@ -816,6 +816,10 @@ class LegalizeVecs final : public FunctionPass {
     while (!worklist.empty()) {
       auto curr = worklist.back();
       worklist.pop_back();
+      // an instruction can be queued several times and destroyed by the first
+      if (!curr.is_valid()) {
+        continue;
+      }
       modified |= legalize(ctx, curr, worklist, pool);
     }
     return modified ? PreservedAnalysis::none() : PreservedAnalysis::all();

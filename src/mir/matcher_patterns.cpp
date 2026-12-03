@@ -3814,6 +3814,14 @@ void base_rules(RuleSet &rules) {
     const bool from_second = dm[0] >= nd;
     const bool single = std::ranges::all_of(
         dm, [&](u32 d) { return (d >= nd) == from_second; });
+    if (single && bytes == 32 &&
+        std::ranges::all_of(mask, [](u32 m) { return m == 0; })) {
+      // splat of the first element, vpshufd cannot cross the 128 bit lanes
+      const Type low = elem_bytes == 4 ? Type::Int32x4 : Type::Int64x2;
+      res.result.emplace_back(X86Subtype::vbroadcast, res_reg,
+                              as(from_second ? a2 : a1, low));
+      return true;
+    }
     if (single) {
       // vpshufd moves dwords inside each 128 bit lane, the same in all lanes
       TVec<u32> in_lane;

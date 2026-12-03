@@ -252,7 +252,6 @@ add_library (foptim OBJECT
                 ./src/optim/func_passes/lvn.cpp
                 ./src/optim/func_passes/sccp.cpp
                 ./src/optim/func_passes/stack_known_bits.cpp
-                ./src/optim/func_passes/simple_vectorize.cpp
                 ./src/optim/func_passes/inst_simplify/simplify_binary.cpp
                 ./src/optim/func_passes/inst_simplify/simplify_icmp.cpp
                 ./src/optim/func_passes/inst_simplify/simplify_fcmp.cpp
